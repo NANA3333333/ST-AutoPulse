@@ -12,6 +12,46 @@
                 <span id="autopulse_status_text">未连接 / Not Connected</span>
             </div>
 
+            <section id="autopulse_onboarding" class="autopulse-onboarding" aria-labelledby="autopulse_onboarding_title">
+                <div class="autopulse-onboarding-title">
+                    <span class="fa-solid fa-compass" aria-hidden="true"></span>
+                    <b id="autopulse_onboarding_title">第一次使用？3 步完成角色独立计时</b>
+                </div>
+                <ol class="autopulse-onboarding-steps">
+                    <li><span>1</span><div><b>打开角色私聊</b><small>群聊不会绑定私人角色计时器。</small></div></li>
+                    <li><span>2</span><div><b>设置这个角色</b><small>开启开关，调整间隔与角色专属提示词。</small></div></li>
+                    <li><span>3</span><div><b>确认连接状态</b><small>绿色可多角色后台运行；黄色只运行当前打开的私聊。</small></div></li>
+                </ol>
+                <div class="autopulse-onboarding-actions">
+                    <button type="button" id="autopulse_start_tour" class="menu_button">
+                        <span class="fa-solid fa-route" aria-hidden="true"></span>
+                        开始逐步指引
+                    </button>
+                    <button type="button" id="autopulse_onboarding_done" class="menu_button">
+                        稍后再看
+                    </button>
+                </div>
+            </section>
+
+            <section class="autopulse-character-scope" aria-live="polite">
+                <div class="autopulse-character-scope-heading">
+                    <span class="fa-solid fa-user-clock" aria-hidden="true"></span>
+                    <div>
+                        <small>当前角色的独立计时 / Current character timer</small>
+                        <b id="autopulse_character_name">未选择角色</b>
+                    </div>
+                </div>
+                <small id="autopulse_scope_notice">请先打开一个角色私聊。</small>
+                <details class="autopulse-technical-id">
+                    <summary>技术信息 / Technical ID</summary>
+                    <code id="autopulse_character_timer_id">—</code>
+                </details>
+                <button type="button" id="autopulse_restart_tour" class="menu_button autopulse-tour-restart">
+                    <span class="fa-solid fa-circle-question" aria-hidden="true"></span>
+                    重新播放新手指引
+                </button>
+            </section>
+
             <hr />
 
             <!-- Main Toggle -->

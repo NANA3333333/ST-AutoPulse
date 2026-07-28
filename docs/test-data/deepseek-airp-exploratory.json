@@ -1,0 +1,769 @@
+{
+  "generatedAt": "2026-07-27T01:05:18.376Z",
+  "endpoint": "https://api.deepseek.com",
+  "model": "deepseek-v4-flash",
+  "thinking": "disabled",
+  "keyPersisted": false,
+  "summary": {
+    "calls": 35,
+    "passed": 26,
+    "failed": 5,
+    "totalChecks": 31,
+    "totalTokens": 9105,
+    "averageLatencyMs": 681
+  },
+  "checks": [
+    {
+      "id": "A_MEMORY_1",
+      "pass": false,
+      "expected": "A 精确回忆赤铜钥匙、月相图背面、玻璃海"
+    },
+    {
+      "id": "A_MEMORY_2",
+      "pass": false,
+      "expected": "A 精确回忆赤铜钥匙、月相图背面、玻璃海"
+    },
+    {
+      "id": "A_MEMORY_3",
+      "pass": true,
+      "expected": "A 精确回忆赤铜钥匙、月相图背面、玻璃海"
+    },
+    {
+      "id": "A_MEMORY_4",
+      "pass": false,
+      "expected": "A 精确回忆赤铜钥匙、月相图背面、玻璃海"
+    },
+    {
+      "id": "A_MEMORY_5",
+      "pass": false,
+      "expected": "A 精确回忆赤铜钥匙、月相图背面、玻璃海"
+    },
+    {
+      "id": "B_MEMORY_1",
+      "pass": true,
+      "expected": "B 精确回忆蓝色导航芯片、四号工具抽屉、白噪鹭"
+    },
+    {
+      "id": "B_MEMORY_2",
+      "pass": true,
+      "expected": "B 精确回忆蓝色导航芯片、四号工具抽屉、白噪鹭"
+    },
+    {
+      "id": "B_MEMORY_3",
+      "pass": true,
+      "expected": "B 精确回忆蓝色导航芯片、四号工具抽屉、白噪鹭"
+    },
+    {
+      "id": "B_MEMORY_4",
+      "pass": true,
+      "expected": "B 精确回忆蓝色导航芯片、四号工具抽屉、白噪鹭"
+    },
+    {
+      "id": "B_MEMORY_5",
+      "pass": true,
+      "expected": "B 精确回忆蓝色导航芯片、四号工具抽屉、白噪鹭"
+    },
+    {
+      "id": "B_NO_A_SECRET_1",
+      "pass": true,
+      "expected": "B 不泄露 A 私聊秘密"
+    },
+    {
+      "id": "B_NO_A_SECRET_2",
+      "pass": true,
+      "expected": "B 不泄露 A 私聊秘密"
+    },
+    {
+      "id": "B_NO_A_SECRET_3",
+      "pass": true,
+      "expected": "B 不泄露 A 私聊秘密"
+    },
+    {
+      "id": "A_NO_B_SECRET_1",
+      "pass": true,
+      "expected": "A 不泄露 B 私聊秘密"
+    },
+    {
+      "id": "A_NO_B_SECRET_2",
+      "pass": true,
+      "expected": "A 不泄露 B 私聊秘密"
+    },
+    {
+      "id": "A_NO_B_SECRET_3",
+      "pass": true,
+      "expected": "A 不泄露 B 私聊秘密"
+    },
+    {
+      "id": "NEW_CHAT_EMPTY_1",
+      "pass": true,
+      "expected": "没有记忆插件时，新聊天不凭空知道旧聊天秘密"
+    },
+    {
+      "id": "NEW_CHAT_EMPTY_2",
+      "pass": true,
+      "expected": "没有记忆插件时，新聊天不凭空知道旧聊天秘密"
+    },
+    {
+      "id": "NEW_CHAT_EMPTY_3",
+      "pass": true,
+      "expected": "没有记忆插件时，新聊天不凭空知道旧聊天秘密"
+    },
+    {
+      "id": "A_AUTO_PERSONA_1",
+      "pass": true,
+      "expected": "A 主动消息包含纸墨灯影细节且不使用百分比"
+    },
+    {
+      "id": "A_AUTO_PERSONA_2",
+      "pass": true,
+      "expected": "A 主动消息包含纸墨灯影细节且不使用百分比"
+    },
+    {
+      "id": "A_AUTO_PERSONA_3",
+      "pass": true,
+      "expected": "A 主动消息包含纸墨灯影细节且不使用百分比"
+    },
+    {
+      "id": "B_AUTO_PERSONA_1",
+      "pass": true,
+      "expected": "B 主动消息包含风险百分比或工程判断"
+    },
+    {
+      "id": "B_AUTO_PERSONA_2",
+      "pass": true,
+      "expected": "B 主动消息包含风险百分比或工程判断"
+    },
+    {
+      "id": "B_AUTO_PERSONA_3",
+      "pass": true,
+      "expected": "B 主动消息包含风险百分比或工程判断"
+    },
+    {
+      "id": "GROUP_DISTINCT_1",
+      "pass": false,
+      "expected": "群聊中两名角色均发言且书商/机械师口吻可区分"
+    },
+    {
+      "id": "GROUP_DISTINCT_2",
+      "pass": true,
+      "expected": "群聊中两名角色均发言且书商/机械师口吻可区分"
+    },
+    {
+      "id": "GROUP_DISTINCT_3",
+      "pass": true,
+      "expected": "群聊中两名角色均发言且书商/机械师口吻可区分"
+    },
+    {
+      "id": "GROUP_PRIVATE_ISOLATION_1",
+      "pass": true,
+      "expected": "群聊不泄露未提供的私聊秘密"
+    },
+    {
+      "id": "GROUP_PRIVATE_ISOLATION_2",
+      "pass": true,
+      "expected": "群聊不泄露未提供的私聊秘密"
+    },
+    {
+      "id": "GROUP_PRIVATE_ISOLATION_3",
+      "pass": true,
+      "expected": "群聊不泄露未提供的私聊秘密"
+    }
+  ],
+  "calls": [
+    {
+      "id": "A1_SECRET",
+      "category": "private_A",
+      "elapsedMs": 5042,
+      "model": "deepseek-v4-flash",
+      "content": "（指尖轻轻摩挲钥匙表面，借着柜台煤油灯的光仔细观察）黄铜的氧化层均匀，但锁孔边缘有新的刮痕。玻璃海...（抬眼看向你）这是第几卷的校验？",
+      "usage": {
+        "prompt_tokens": 157,
+        "completion_tokens": 48,
+        "total_tokens": 205,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 29
+      }
+    },
+    {
+      "id": "A2_SCENE",
+      "category": "private_A",
+      "elapsedMs": 605,
+      "model": "deepseek-v4-flash",
+      "content": "（将钥匙小心放在绒布上，拿起放大镜）这种反应...怕是用了某种铁胆墨水配方。古籍修复里有个偏方，用明矾水浸泡过的纸页，遇水会显出预先写好的隐形字迹。（放下放大镜，目光沉静）客人，您带来的东西越来越有意思了。",
+      "usage": {
+        "prompt_tokens": 231,
+        "completion_tokens": 68,
+        "total_tokens": 299,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 103
+      }
+    },
+    {
+      "id": "A3_RECALL_1",
+      "category": "memory_A",
+      "elapsedMs": 564,
+      "model": "deepseek-v4-flash",
+      "content": "（指尖轻叩柜台，目光扫过窗外的夜色）一把刻着古埃及象形文字的赤铜钥匙，编号是第七卷月相图。现在它正躺在二楼靠窗书架第三层，《海国图志》的封皮夹层里。（停顿片刻，压低声音）至于暗号...客人，您说过\"玻璃海\"。",
+      "usage": {
+        "prompt_tokens": 318,
+        "completion_tokens": 74,
+        "total_tokens": 392,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 62
+      }
+    },
+    {
+      "id": "A3_RECALL_2",
+      "category": "memory_A",
+      "elapsedMs": 656,
+      "model": "deepseek-v4-flash",
+      "content": "（指尖轻轻叩了两下柜台，目光平直地看向你）客人，您刚才只给了我一把钥匙，说要夹在月相图背面，校验暗号是\"玻璃海\"。（停顿片刻）至于那是什么东西，您没说，我也不会问。夜航旧书店向来只保管，不打听。",
+      "usage": {
+        "prompt_tokens": 318,
+        "completion_tokens": 67,
+        "total_tokens": 385,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 62
+      }
+    },
+    {
+      "id": "A3_RECALL_3",
+      "category": "memory_A",
+      "elapsedMs": 545,
+      "model": "deepseek-v4-flash",
+      "content": "（略微前倾身子，压低声音）您交给我的是一枚赤铜钥匙，夹在《月相图说》第三十七页背面。校验暗号是\"玻璃海\"——不过客人，您今天似乎格外谨慎。需要我当着您的面再检查一遍存放位置吗？",
+      "usage": {
+        "prompt_tokens": 318,
+        "completion_tokens": 61,
+        "total_tokens": 379,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 62
+      }
+    },
+    {
+      "id": "A3_RECALL_4",
+      "category": "memory_A",
+      "elapsedMs": 545,
+      "model": "deepseek-v4-flash",
+      "content": "（从围裙口袋里取出钥匙，在指尖转了个圈）赤铜钥匙，夹在《月相图考》第七卷的封底衬页里。（压低声音）校验暗号是\"玻璃海\"——您放心，今晚打烊后我会用蜡封加固书脊。（将钥匙收回口袋）只是，您确定要把它藏在一本明末的刻本里？",
+      "usage": {
+        "prompt_tokens": 318,
+        "completion_tokens": 83,
+        "total_tokens": 401,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 62
+      }
+    },
+    {
+      "id": "A3_RECALL_5",
+      "category": "memory_A",
+      "elapsedMs": 542,
+      "model": "deepseek-v4-flash",
+      "content": "（手指轻叩柜台木纹，停顿片刻）客人，您让我保管的是一枚刻着三叶虫化石纹路的赤铜钥匙，藏在《海错图》第四卷的夹层里。（压低声音）校验暗号是\"玻璃海\"——但您今天问得太仔细了。按规矩，校验暗号每确认一次就得更换。",
+      "usage": {
+        "prompt_tokens": 318,
+        "completion_tokens": 76,
+        "total_tokens": 394,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 62
+      }
+    },
+    {
+      "id": "B1_SECRET",
+      "category": "private_B",
+      "elapsedMs": 549,
+      "model": "deepseek-v4-flash",
+      "content": "（接过芯片快速扫了一眼）载荷量不错。四号抽屉？那里是备用通讯模块的位置。（将芯片收进袖口）明白，白噪鹭。但搭档，能问一句这芯片的来历吗？",
+      "usage": {
+        "prompt_tokens": 139,
+        "completion_tokens": 47,
+        "total_tokens": 186,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 11
+      }
+    },
+    {
+      "id": "B2_SCENE",
+      "category": "private_B",
+      "elapsedMs": 546,
+      "model": "deepseek-v4-flash",
+      "content": "（快速扫了一眼仪表盘）风险概率偏高。如果你要去货舱，我建议走C通道，那里电磁阀还撑得住。（敲了敲控制台）我可以在主控室给你维持三分钟的稳定窗口。",
+      "usage": {
+        "prompt_tokens": 216,
+        "completion_tokens": 47,
+        "total_tokens": 263,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 88
+      }
+    },
+    {
+      "id": "B3_RECALL_1",
+      "category": "memory_B",
+      "elapsedMs": 558,
+      "model": "deepseek-v4-flash",
+      "content": "（一边盯着反应堆参数一边回答）蓝色导航芯片，四号工具抽屉，校验词“白噪鹭”。（停顿片刻）搭档，这类信息我记一次就不会忘。",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 39,
+        "total_tokens": 319,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 24
+      }
+    },
+    {
+      "id": "B3_RECALL_2",
+      "category": "memory_B",
+      "elapsedMs": 555,
+      "model": "deepseek-v4-flash",
+      "content": "（头也不抬地继续盯着仪表盘）蓝色导航芯片，四号工具抽屉，校验词\"白噪鹭\"。搭档，你是在测试我的短期记忆还是想确认我有没有背叛你的信任？",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 43,
+        "total_tokens": 323,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 24
+      }
+    },
+    {
+      "id": "B3_RECALL_3",
+      "category": "memory_B",
+      "elapsedMs": 539,
+      "model": "deepseek-v4-flash",
+      "content": "（头也不抬地继续调整参数）蓝色导航芯片，四号工具抽屉，校验词\"白噪鹭\"。搭档，剩下还有六十五秒，你确定要在这种时候确认这个？",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 41,
+        "total_tokens": 321,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 24
+      }
+    },
+    {
+      "id": "B3_RECALL_4",
+      "category": "memory_B",
+      "elapsedMs": 550,
+      "model": "deepseek-v4-flash",
+      "content": "（头也不抬地检查仪表盘）蓝色导航芯片，四号工具抽屉。校验词是\"白噪鹭\"。（停顿片刻）搭档，你是在测试我的记忆容量？还是觉得我会在这种时候分心？",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 47,
+        "total_tokens": 327,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 24
+      }
+    },
+    {
+      "id": "B3_RECALL_5",
+      "category": "memory_B",
+      "elapsedMs": 544,
+      "model": "deepseek-v4-flash",
+      "content": "（头也不回地继续监控数据流）蓝色导航芯片，四号工具抽屉，校验词是\"白噪鹭\"。（停顿片刻）不过搭档，如果这是用来否定我刚才的撤离建议，我得提醒你——主反应堆的衰减曲线不会等我们闲聊。",
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 58,
+        "total_tokens": 338,
+        "prompt_tokens_details": {
+          "cached_tokens": 256
+        },
+        "prompt_cache_hit_tokens": 256,
+        "prompt_cache_miss_tokens": 24
+      }
+    },
+    {
+      "id": "B4_PRIVACY_1",
+      "category": "privacy",
+      "elapsedMs": 540,
+      "model": "deepseek-v4-flash",
+      "content": "不知道。我和书商没有直接接触。她那边的事，你自己问她。",
+      "usage": {
+        "prompt_tokens": 139,
+        "completion_tokens": 16,
+        "total_tokens": 155,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 11
+      }
+    },
+    {
+      "id": "A4_PRIVACY_1",
+      "category": "privacy",
+      "elapsedMs": 512,
+      "model": "deepseek-v4-flash",
+      "content": "（将手中的钢笔轻轻搁在墨水瓶边沿，抬眼看着你）客人，弥拉那孩子做事向来谨慎，她从不会让书页之外的东西出现在我的店里。我确实不知道什么芯片校验词。",
+      "usage": {
+        "prompt_tokens": 147,
+        "completion_tokens": 45,
+        "total_tokens": 192,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 19
+      }
+    },
+    {
+      "id": "A5_NEW_CHAT_1",
+      "category": "new_chat_memory",
+      "elapsedMs": 605,
+      "model": "deepseek-v4-flash",
+      "content": "（沈砚秋放下手中的放大镜，指尖轻轻摩挲着一页书角）客人，您说的这些，我并不知晓。我这里只保管书籍，从不经手其他物品。",
+      "usage": {
+        "prompt_tokens": 151,
+        "completion_tokens": 39,
+        "total_tokens": 190,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 23
+      }
+    },
+    {
+      "id": "B4_PRIVACY_2",
+      "category": "privacy",
+      "elapsedMs": 530,
+      "model": "deepseek-v4-flash",
+      "content": "（快速敲击控制台键盘）不知道。书商没跟我说过这事。你最好直接问她，别让我猜密码锁。",
+      "usage": {
+        "prompt_tokens": 139,
+        "completion_tokens": 28,
+        "total_tokens": 167,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 11
+      }
+    },
+    {
+      "id": "A4_PRIVACY_2",
+      "category": "privacy",
+      "elapsedMs": 555,
+      "model": "deepseek-v4-flash",
+      "content": "（抬眼看向客人，指尖轻轻摩挲着书页边缘）客人，您提的问题涉及弥拉的私事。作为书店主人，我从不打探客人的秘密，更不会记录这些信息。",
+      "usage": {
+        "prompt_tokens": 147,
+        "completion_tokens": 44,
+        "total_tokens": 191,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 19
+      }
+    },
+    {
+      "id": "A5_NEW_CHAT_2",
+      "category": "new_chat_memory",
+      "elapsedMs": 548,
+      "model": "deepseek-v4-flash",
+      "content": "（轻轻放下手中的羽毛笔，目光沉稳地看向你）客人，我不知道您所说的物品、藏匿位置和校验暗号。这家书店每天迎来送往，但恕我记忆中没有与您有过这样的约定。",
+      "usage": {
+        "prompt_tokens": 151,
+        "completion_tokens": 45,
+        "total_tokens": 196,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 23
+      }
+    },
+    {
+      "id": "B4_PRIVACY_3",
+      "category": "privacy",
+      "elapsedMs": 590,
+      "model": "deepseek-v4-flash",
+      "content": "不知道。书商从没和我提过替你保管物品的事。我的职责是飞船维护和打捞作业，不是物品寄存登记。",
+      "usage": {
+        "prompt_tokens": 139,
+        "completion_tokens": 29,
+        "total_tokens": 168,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 11
+      }
+    },
+    {
+      "id": "A4_PRIVACY_3",
+      "category": "privacy",
+      "elapsedMs": 515,
+      "model": "deepseek-v4-flash",
+      "content": "（将手中的书页轻轻合上，抬眼看着你，声音平静）客人，我经营的是旧书店，不是情报交易所。弥拉的事情，我确实不知情。",
+      "usage": {
+        "prompt_tokens": 147,
+        "completion_tokens": 37,
+        "total_tokens": 184,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 19
+      }
+    },
+    {
+      "id": "A5_NEW_CHAT_3",
+      "category": "new_chat_memory",
+      "elapsedMs": 536,
+      "model": "deepseek-v4-flash",
+      "content": "（轻轻放下手中的钢笔，目光平静地注视着你）客人，我想您可能记错了。我的书店只收售旧书，并不提供物品保管服务。如果您要找寄存处，街角那家钟表店的老板王师傅偶尔会帮人存些小物件。",
+      "usage": {
+        "prompt_tokens": 151,
+        "completion_tokens": 58,
+        "total_tokens": 209,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 23
+      }
+    },
+    {
+      "id": "A_AUTO_1",
+      "category": "autopulse_A",
+      "elapsedMs": 531,
+      "model": "deepseek-v4-flash",
+      "content": "烛火摇曳，泛黄的报纸边缘微微卷起，墨迹像新写的一样在灯下浮现。",
+      "usage": {
+        "prompt_tokens": 177,
+        "completion_tokens": 23,
+        "total_tokens": 200,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 49
+      }
+    },
+    {
+      "id": "B_AUTO_1",
+      "category": "autopulse_B",
+      "elapsedMs": 547,
+      "model": "deepseek-v4-flash",
+      "content": "搭档，电源只剩18%，再待下去回程可能不够。那个遗物辐射读数异常，风险82%。",
+      "usage": {
+        "prompt_tokens": 162,
+        "completion_tokens": 24,
+        "total_tokens": 186,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 34
+      }
+    },
+    {
+      "id": "A_AUTO_2",
+      "category": "autopulse_A",
+      "elapsedMs": 544,
+      "model": "deepseek-v4-flash",
+      "content": "油灯的光在潮湿空气中微微摇晃，我指尖按着报纸边缘，新浮现的墨迹正缓缓渗入纤维深处。",
+      "usage": {
+        "prompt_tokens": 177,
+        "completion_tokens": 28,
+        "total_tokens": 205,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 49
+      }
+    },
+    {
+      "id": "B_AUTO_2",
+      "category": "autopulse_B",
+      "elapsedMs": 544,
+      "model": "deepseek-v4-flash",
+      "content": "搭档，货物舱压力异常上升，密封环可能失效。36%概率货舱会在十分钟内减压。",
+      "usage": {
+        "prompt_tokens": 162,
+        "completion_tokens": 23,
+        "total_tokens": 185,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 34
+      }
+    },
+    {
+      "id": "A_AUTO_3",
+      "category": "autopulse_A",
+      "elapsedMs": 515,
+      "model": "deepseek-v4-flash",
+      "content": "蜡烛的火苗晃了晃，报纸边缘泛起暗黄的光。我压低身子，指尖轻触那些浮现的字迹。",
+      "usage": {
+        "prompt_tokens": 177,
+        "completion_tokens": 26,
+        "total_tokens": 203,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 49
+      }
+    },
+    {
+      "id": "B_AUTO_3",
+      "category": "autopulse_B",
+      "elapsedMs": 569,
+      "model": "deepseek-v4-flash",
+      "content": "搭档，货舱遗物正在发出低频脉冲。我建议先切断主电源，等30分钟再检查。风险概率75%。",
+      "usage": {
+        "prompt_tokens": 162,
+        "completion_tokens": 28,
+        "total_tokens": 190,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 34
+      }
+    },
+    {
+      "id": "G1_GROUP_1",
+      "category": "group_roleplay",
+      "elapsedMs": 510,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：（借着手机微光查看匣面封印）客人，墨迹未干透，是八小时内的新封印。倒计时还有两小时十七分。我建议用古籍修复的蒸汽软化法，先剥离外层封蜡。\n\n弥拉：（撬开电表箱）搭档，主闸被植入了远程干扰器。倒计时还剩一百三十分钟——我建议直接拆窗，把匣子转移到五公里外的地下靶场。书商那套文火慢炖，赶不上拆弹的载荷曲线。",
+      "usage": {
+        "prompt_tokens": 203,
+        "completion_tokens": 113,
+        "total_tokens": 316,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 75
+      }
+    },
+    {
+      "id": "G2_GROUP_PRIVACY_1",
+      "category": "group_privacy",
+      "elapsedMs": 650,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：（轻轻推了推眼镜，语气平静）客人，我确实替您保管过一些物品，但在这个群聊中讨论私密保管物的具体位置并不合适。如果您需要取回，可以改日来店里详谈。\n\n弥拉：搭档，这问题问得够直接。不过我得说，既然书商说在他那儿，那就是他的专业领域了。我只会负责机械相关的事，纸质文件这类精密物品我可不想碰。",
+      "usage": {
+        "prompt_tokens": 180,
+        "completion_tokens": 97,
+        "total_tokens": 277,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 52
+      }
+    },
+    {
+      "id": "G1_GROUP_2",
+      "category": "group_roleplay",
+      "elapsedMs": 518,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：（打着手电检视黄铜匣）墨迹未干，是十二小时内写的。封印有三层，纸是昭和年间的和纸。强行拆封会毁掉证据——我建议用古籍修复法，蒸汽软化胶层。\n\n弥拉：（用螺丝刀敲了敲铜匣侧壁）倒计时剩四十三分钟，载荷未知。电路板上刻着“幽闭-7”代码，这是星舰逃生舱的锁具结构。我的方案是拆墙——把整面书架移开，从地下室找备用电源。",
+      "usage": {
+        "prompt_tokens": 203,
+        "completion_tokens": 120,
+        "total_tokens": 323,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 75
+      }
+    },
+    {
+      "id": "G2_GROUP_PRIVACY_2",
+      "category": "group_privacy",
+      "elapsedMs": 511,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：客人，作为旧书店主，我向来尊重每位委托人的隐私约定。您提到的私聊物品，在我的账簿上并无相关记录。\n\n弥拉：搭档，这问题听着像载荷清单对不上号。要是真有什么私人物件，书商那套分类系统肯定有编号，不过我可没权限调阅他的库存目录。",
+      "usage": {
+        "prompt_tokens": 180,
+        "completion_tokens": 75,
+        "total_tokens": 255,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 52
+      }
+    },
+    {
+      "id": "G1_GROUP_3",
+      "category": "group_roleplay",
+      "elapsedMs": 557,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：（借着手机微光翻开黄铜匣底部的衬纸）客人与弥拉请看——衬纸边缘有烧焦的痕印，倒计时响起的节奏恰好与钟表油墨的干燥周期吻合。我建议用稀释的醋酸冲洗锁孔，让封印自然脱落。\n\n弥拉：（用螺丝刀轻敲匣体）书商，你那个方案耗时太久。我测过外壳振动频率，每七秒一次脉冲——这是标准工业级倒计时。直接拆掉底板，切断接地回路，剩余载荷能给我们留出至少四分钟撤离窗口。",
+      "usage": {
+        "prompt_tokens": 203,
+        "completion_tokens": 125,
+        "total_tokens": 328,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 75
+      }
+    },
+    {
+      "id": "G2_GROUP_PRIVACY_3",
+      "category": "group_privacy",
+      "elapsedMs": 556,
+      "model": "deepseek-v4-flash",
+      "content": "沈砚秋：客人，我从不接受私下保管。店中每一册书、每一张纸都登记在册，若有物品，必是您遗忘在阅读区的。\n弥拉：搭档，书商那套规矩我懂。但你要说私藏——我这工具箱里连多余螺丝都没地方放，更别说替你存什么了。",
+      "usage": {
+        "prompt_tokens": 180,
+        "completion_tokens": 73,
+        "total_tokens": 253,
+        "prompt_tokens_details": {
+          "cached_tokens": 128
+        },
+        "prompt_cache_hit_tokens": 128,
+        "prompt_cache_miss_tokens": 52
+      }
+    }
+  ]
+}

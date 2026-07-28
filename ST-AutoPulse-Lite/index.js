@@ -25,6 +25,8 @@ const DEFAULT_SETTINGS = Object.freeze({
     jealousyDelayMax: 120,
     jealousyCharacters: [],
     jealousyPrompt: '',
+    // v2.0.1 stores the whitelist by stable character key instead of array index.
+    jealousyCharacterKeysVersion: 1,
 });
 
 const DEFAULT_PROMPT = '一段时间过去了。请根据当前的对话上下文、角色性格和背景设定，以角色的身份主动向用户发送一条自然的消息。这条消息应该像是角色在想到用户时自然地发出的，可以是问候、分享日常、表达关心、或延续之前的话题。请保持角色的语气和风格一致。';
@@ -63,9 +65,11 @@ let pressureLevel = 0;
 let lastUserMessageTime = Date.now();
 let pendingReturnReaction = false;
 let returnReactionLevel = 0;
+let returnReactionTimeout = null;
+let pressureChatKey = null;
 
 // Jealousy system state
-let previousCharacterId = null;
+let previousCharacterRef = null;
 let jealousyTimeout = null;
 
 // ─── Helpers ─────────────────────────────────────────────────────────
@@ -87,6 +91,224 @@ function getSettings() {
 function saveSettings() {
     const ctx = SillyTavern.getContext();
     ctx.saveSettingsDebounced();
+}
+
+function hasCharacterId(ctx) {
+    return ctx?.characterId !== undefined && ctx?.characterId !== null;
+}
+
+function isGroupChat(ctx) {
+    return ctx?.groupId !== undefined && ctx?.groupId !== null;
+}
+
+function hasPrivateChat(ctx) {
+    return hasCharacterId(ctx) && !isGroupChat(ctx);
+}
+
+function hashString(value) {
+    let hash = 2166136261;
+    for (const char of String(value ?? '')) {
+        hash ^= char.codePointAt(0);
+        hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+}
+
+/**
+ * Character indexes change when cards are reordered. Prefer the avatar filename,
+ * then fall back to a deterministic fingerprint of immutable-ish card fields.
+ */
+function getStableCharacterKey(character, index = null) {
+    const avatar = String(character?.avatar ?? '').trim().toLowerCase();
+    if (avatar) return `avatar:${avatar}`;
+
+    const fingerprint = [
+        character?.name,
+        character?.description,
+        character?.personality,
+        character?.scenario,
+        character?.first_mes,
+    ].map(value => String(value ?? '').trim()).join('\u001f');
+
+    return `profile:${hashString(fingerprint || `index:${index ?? ''}`)}`;
+}
+
+function getCharacterRef(ctx, characterId = ctx?.characterId) {
+    if (characterId === undefined || characterId === null) return null;
+    const character = ctx?.characters?.[Number(characterId)] ?? ctx?.characters?.[characterId];
+    if (!character) return null;
+    return Object.freeze({
+        id: String(characterId),
+        key: getStableCharacterKey(character, characterId),
+        name: String(character.name || '角色'),
+        avatar: character.avatar || '',
+    });
+}
+
+function findCharacterByKey(ctx, characterKey) {
+    const entries = Object.entries(ctx?.characters || {});
+    const match = entries.find(([index, character]) => getStableCharacterKey(character, index) === characterKey);
+    return match ? getCharacterRef(ctx, match[0]) : null;
+}
+
+function getChatKey(ctx) {
+    const chatId = typeof ctx?.getCurrentChatId === 'function'
+        ? ctx.getCurrentChatId()
+        : (ctx?.chatId ?? ctx?.chatMetadata?.main_chat);
+    const characterRef = getCharacterRef(ctx);
+    return characterRef ? `${characterRef.key}::${String(chatId ?? 'current')}` : null;
+}
+
+function capturePrivateTarget(ctx = SillyTavern.getContext()) {
+    if (!hasPrivateChat(ctx) || !Array.isArray(ctx.chat)) return null;
+    const characterRef = getCharacterRef(ctx);
+    if (!characterRef) return null;
+    return Object.freeze({
+        characterId: characterRef.id,
+        characterKey: characterRef.key,
+        chatKey: getChatKey(ctx),
+        chatId: typeof ctx.getCurrentChatId === 'function' ? ctx.getCurrentChatId() : ctx.chatId,
+        chat: ctx.chat,
+        name: characterRef.name,
+        avatar: characterRef.avatar,
+    });
+}
+
+function targetStillActive(target, ctx = SillyTavern.getContext()) {
+    if (!target || !hasPrivateChat(ctx)) return false;
+    const current = getCharacterRef(ctx);
+    return current?.key === target.characterKey
+        && getChatKey(ctx) === target.chatKey
+        && ctx.chat === target.chat;
+}
+
+function normalizeJealousyCharacterKeys(settings, ctx) {
+    const selected = Array.isArray(settings.jealousyCharacters) ? settings.jealousyCharacters : [];
+    const normalized = [];
+
+    for (const value of selected) {
+        const stringValue = String(value);
+        if (stringValue.startsWith('avatar:') || stringValue.startsWith('profile:')) {
+            normalized.push(stringValue);
+            continue;
+        }
+        const ref = getCharacterRef(ctx, stringValue);
+        if (ref) normalized.push(ref.key);
+    }
+
+    settings.jealousyCharacters = [...new Set(normalized)];
+    settings.jealousyCharacterKeysVersion = 1;
+    return settings.jealousyCharacters;
+}
+
+function expandOriginalCharacterMacros(prompt, character, ctx) {
+    const userName = String(ctx?.name1 || 'User');
+    const characterName = String(character?.name || '角色');
+    return String(prompt || '')
+        .replace(/\{\{char\}\}/gi, characterName)
+        .replace(/\{\{user\}\}/gi, userName)
+        .replace(/\{\{description\}\}/gi, String(character?.description || ''))
+        .replace(/<CHAR>/g, characterName)
+        .replace(/<USER>/g, userName);
+}
+
+function createEventId() {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+    return `lite-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function emitCharacterMessageEvents(ctx, messageId) {
+    const source = 'extension';
+    if (!ctx?.eventSource?.emit || !ctx?.eventTypes) return;
+    if (ctx.eventTypes.MESSAGE_RECEIVED) {
+        await ctx.eventSource.emit(ctx.eventTypes.MESSAGE_RECEIVED, messageId, source);
+    }
+    if (ctx.eventTypes.CHARACTER_MESSAGE_RENDERED) {
+        await ctx.eventSource.emit(ctx.eventTypes.CHARACTER_MESSAGE_RENDERED, messageId, source);
+    }
+}
+
+async function verifyMessagePersisted(target, eventId, ctx) {
+    if (!targetStillActive(target, ctx)) return false;
+
+    // SillyTavern's saveChat() resolves with no value even when the underlying
+    // implementation changes. Read the chat file back when the required public
+    // helpers are available so a swallowed save cannot be acknowledged as success.
+    if (typeof fetch === 'function' && typeof ctx.getRequestHeaders === 'function' && target.chatId) {
+        const response = await fetch('/api/chats/get', {
+            method: 'POST',
+            headers: ctx.getRequestHeaders(),
+            cache: 'no-cache',
+            body: JSON.stringify({
+                ch_name: target.name,
+                file_name: target.chatId,
+                avatar_url: target.avatar,
+            }),
+        });
+        if (!response.ok) return false;
+        const data = await response.json();
+        return Array.isArray(data) && data.some(message => message?.extra?.autopulse_event_id === eventId);
+    }
+
+    // Compatibility fallback for older ST builds that do not expose read helpers.
+    return target.chat.some(message => message?.extra?.autopulse_event_id === eventId);
+}
+
+function rollbackInsertedMessage(target, eventId, insertedNode = null) {
+    const index = target?.chat?.findIndex(message => message?.extra?.autopulse_event_id === eventId) ?? -1;
+    if (index >= 0) target.chat.splice(index, 1);
+
+    // Never delete a generic "last message". The node is tagged immediately
+    // after insertion, then removed only when both its marker and chat match.
+    if (targetStillActive(target)
+        && insertedNode?.dataset?.autopulseEventId === eventId) {
+        insertedNode.remove?.();
+    }
+}
+
+function clearPressureForChatChange(ctx = SillyTavern.getContext()) {
+    if (returnReactionTimeout) {
+        clearTimeout(returnReactionTimeout);
+        returnReactionTimeout = null;
+    }
+    pressureLevel = 0;
+    pendingReturnReaction = false;
+    returnReactionLevel = 0;
+    pressureChatKey = hasPrivateChat(ctx) ? getChatKey(ctx) : null;
+}
+
+async function appendAndPersistMessage(target, message) {
+    const ctx = SillyTavern.getContext();
+    if (!targetStillActive(target, ctx)) return false;
+
+    const eventId = message.extra.autopulse_event_id;
+    target.chat.push(message);
+    const messageId = target.chat.length - 1;
+    ctx.addOneMessage(message, { insertAfter: messageId - 1 });
+    let insertedNode = null;
+    if (typeof document !== 'undefined' && targetStillActive(target, ctx)) {
+        insertedNode = document.querySelector?.(`.mes[mesid="${Number(messageId)}"]`) || null;
+        if (insertedNode?.dataset) insertedNode.dataset.autopulseEventId = eventId;
+    }
+
+    try {
+        const result = await ctx.saveChat();
+        if (result === false) throw new Error('saveChat returned false');
+        const verified = await verifyMessagePersisted(target, eventId, SillyTavern.getContext());
+        if (!verified) throw new Error('chat save read-back did not contain the AutoPulse message');
+    } catch (error) {
+        rollbackInsertedMessage(target, eventId, insertedNode);
+        throw error;
+    }
+
+    try {
+        await emitCharacterMessageEvents(SillyTavern.getContext(), messageId);
+    } catch (error) {
+        // A third-party event listener must not turn an already durable save
+        // into a rollback or duplicate-on-retry.
+        console.warn('[AutoPulse Lite] Message saved, but an ST message event listener failed:', error);
+    }
+    return true;
 }
 
 // ─── Timer Management ────────────────────────────────────────────────
@@ -147,16 +369,23 @@ async function handleTrigger(customPrompt, source = '自动消息') {
 
     const ctx = SillyTavern.getContext();
 
-    // Check if there's an active chat
-    if (!ctx.characterId && !ctx.groupId) {
-        console.log('[AutoPulse Lite] No active chat, skipping trigger');
-        return;
+    // Lite intentionally supports private character chats only. Check groupId
+    // first because some ST transitions briefly expose both groupId and a member
+    // characterId.
+    if (isGroupChat(ctx)) {
+        console.log('[AutoPulse Lite] Group chats are not supported, skipping trigger');
+        return false;
+    }
+    const target = capturePrivateTarget(ctx);
+    if (!target) {
+        console.log('[AutoPulse Lite] No active private character chat, skipping trigger');
+        return false;
     }
 
     // Check if chat exists
     if (!ctx.chat || ctx.chat.length === 0) {
         console.log('[AutoPulse Lite] Empty chat, skipping trigger');
-        return;
+        return false;
     }
 
     const settings = getSettings();
@@ -182,40 +411,40 @@ async function handleTrigger(customPrompt, source = '自动消息') {
 
         if (!result || result.trim().length === 0) {
             console.warn('[AutoPulse Lite] Generated empty response, skipping');
-            return;
+            return false;
+        }
+
+        if (!targetStillActive(target)) {
+            console.warn('[AutoPulse Lite] Chat changed during generation; discarding stale result');
+            return false;
         }
 
         // Build the message object
         const messageText = result.trim();
         const message = {
-            name: ctx.name2, // Character name
+            name: target.name,
             is_user: false,
             mes: messageText,
-            force_avatar: ctx.getThumbnailUrl('avatar', ctx.characters[ctx.characterId]?.avatar),
+            force_avatar: ctx.getThumbnailUrl('avatar', target.avatar),
             extra: {
                 autopulse: true,
                 autopulse_source: source,
                 autopulse_timestamp: Date.now(),
                 autopulse_pressure: pressureLevel,
+                autopulse_event_id: createEventId(),
             },
         };
 
-        // Add the message to the chat
-        ctx.chat.push(message);
-        const messageId = ctx.chat.length - 1;
-        ctx.addOneMessage(message, { insertAfter: messageId - 1 });
-
-        // Save the chat
-        await ctx.saveChat();
+        await appendAndPersistMessage(target, message);
 
         console.log(`[AutoPulse Lite] Message generated and added to chat: "${messageText.substring(0, 50)}..."`);
 
         // Show toast notification
-        toastr.info(`${ctx.name2} 主动发了消息`, 'AutoPulse Lite', { timeOut: 3000 });
+        toastr.info(`${target.name} 主动发了消息`, 'AutoPulse Lite', { timeOut: 3000, escapeHtml: true });
 
         // Desktop notification
         if (settings.notifyDesktop) {
-            sendDesktopNotification(ctx.name2, messageText);
+            sendDesktopNotification(target.name, messageText);
         }
 
         // Escalate pressure if enabled
@@ -230,10 +459,12 @@ async function handleTrigger(customPrompt, source = '自动消息') {
 
         // Reset the timer countdown (which will now use the new shorter interval)
         resetTimer();
+        return true;
 
     } catch (e) {
         console.error('[AutoPulse Lite] Failed to generate message:', e);
-        toastr.error(`消息生成失败: ${e.message}`, 'AutoPulse Lite');
+        toastr.error(`消息生成失败: ${e.message}`, 'AutoPulse Lite', { escapeHtml: true });
+        return false;
     } finally {
         isGenerating = false;
     }
@@ -259,8 +490,16 @@ async function handleReturnReaction() {
         return;
     }
 
-    if (!ctx.characterId && !ctx.groupId) return;
-    if (!ctx.chat || ctx.chat.length === 0) return;
+    if (isGroupChat(ctx)) {
+        pendingReturnReaction = false;
+        return false;
+    }
+    const target = capturePrivateTarget(ctx);
+    if (!target || !ctx.chat || ctx.chat.length === 0) return false;
+    if (pressureChatKey && pressureChatKey !== target.chatKey) {
+        pendingReturnReaction = false;
+        return false;
+    }
 
     const returnPrompt = RETURN_PROMPTS[Math.min(returnReactionLevel, RETURN_PROMPTS.length - 1)] || '';
     if (!returnPrompt) {
@@ -282,31 +521,32 @@ async function handleReturnReaction() {
             skipWIAN: false,
         });
 
-        if (!result || result.trim().length === 0) return;
+        if (!result || result.trim().length === 0) return false;
+        if (!targetStillActive(target)) return false;
 
         const messageText = result.trim();
         const message = {
-            name: ctx.name2,
+            name: target.name,
             is_user: false,
             mes: messageText,
-            force_avatar: ctx.getThumbnailUrl('avatar', ctx.characters[ctx.characterId]?.avatar),
+            force_avatar: ctx.getThumbnailUrl('avatar', target.avatar),
             extra: {
                 autopulse: true,
                 autopulse_source: `回归反应 (压力等级${returnReactionLevel})`,
                 autopulse_timestamp: Date.now(),
+                autopulse_event_id: createEventId(),
             },
         };
 
-        ctx.chat.push(message);
-        const messageId = ctx.chat.length - 1;
-        ctx.addOneMessage(message, { insertAfter: messageId - 1 });
-        await ctx.saveChat();
+        await appendAndPersistMessage(target, message);
 
         console.log(`[AutoPulse Lite] Return reaction sent: "${messageText.substring(0, 50)}..."`);
-        toastr.info(`${ctx.name2} 对你的回归做出了反应`, 'AutoPulse Lite', { timeOut: 3000 });
+        toastr.info(`${target.name} 对你的回归做出了反应`, 'AutoPulse Lite', { timeOut: 3000, escapeHtml: true });
+        return true;
 
     } catch (e) {
         console.error('[AutoPulse Lite] Failed to generate return reaction:', e);
+        return false;
     } finally {
         isGenerating = false;
     }
@@ -317,21 +557,25 @@ async function handleReturnReaction() {
 /**
  * Try to trigger a jealousy message from the previous character.
  * Called when user switches to a different chat.
- * @param {string} prevCharId The character ID that was left
+ * @param {{id:string,key:string,name:string,avatar:string}|string|number} previous The character that was left
  */
-function tryTriggerJealousy(prevCharId) {
+function tryTriggerJealousy(previous) {
     const settings = getSettings();
-    if (!settings.jealousyEnabled || !prevCharId) return;
+    const ctx = SillyTavern.getContext();
+    const previousRef = typeof previous === 'object' && previous?.key
+        ? previous
+        : getCharacterRef(ctx, previous);
+    if (!settings.jealousyEnabled || !previousRef) return false;
 
     // Check if this character is in the jealousy whitelist
-    const allowedChars = settings.jealousyCharacters || [];
+    const allowedChars = normalizeJealousyCharacterKeys(settings, ctx);
     if (allowedChars.length === 0) {
         console.log('[AutoPulse Lite] Jealousy: no characters selected, skipping');
-        return;
+        return false;
     }
-    if (!allowedChars.includes(String(prevCharId))) {
-        console.log(`[AutoPulse Lite] Jealousy: character ${prevCharId} not in whitelist, skipping`);
-        return;
+    if (!allowedChars.includes(previousRef.key)) {
+        console.log(`[AutoPulse Lite] Jealousy: character ${previousRef.key} not in whitelist, skipping`);
+        return false;
     }
 
     // Cancel any existing jealousy timeout
@@ -341,10 +585,11 @@ function tryTriggerJealousy(prevCharId) {
     }
 
     // Roll the dice
-    const chance = (settings.jealousyChance || 50) / 100;
-    if (Math.random() > chance) {
+    const configuredChance = Number(settings.jealousyChance);
+    const chance = (Number.isFinite(configuredChance) ? configuredChance : 50) / 100;
+    if (chance <= 0 || Math.random() >= chance) {
         console.log('[AutoPulse Lite] Jealousy roll failed, skipping');
-        return;
+        return false;
     }
 
     // Random delay
@@ -352,18 +597,36 @@ function tryTriggerJealousy(prevCharId) {
     const maxDelay = (settings.jealousyDelayMax || 120) * 1000;
     const delay = minDelay + Math.random() * (maxDelay - minDelay);
 
-    console.log(`[AutoPulse Lite] Jealousy triggered for character ${prevCharId}, firing in ${Math.round(delay / 1000)}s`);
+    console.log(`[AutoPulse Lite] Jealousy triggered for character ${previousRef.key}, firing in ${Math.round(delay / 1000)}s`);
 
     jealousyTimeout = setTimeout(async () => {
-        await generateJealousyMessage(prevCharId);
+        jealousyTimeout = null;
+        const latestCtx = SillyTavern.getContext();
+        const latestSettings = getSettings();
+        const latestAllowed = normalizeJealousyCharacterKeys(latestSettings, latestCtx);
+        const resolved = findCharacterByKey(latestCtx, previousRef.key);
+        const currentRef = hasPrivateChat(latestCtx) ? getCharacterRef(latestCtx) : null;
+
+        // Revalidate every condition after the delay. This prevents a removed,
+        // deselected or currently reopened role from sending a stale popup.
+        if (!latestSettings.jealousyEnabled
+            || !latestAllowed.includes(previousRef.key)
+            || !resolved
+            || currentRef?.key === previousRef.key) {
+            console.log('[AutoPulse Lite] Jealousy conditions changed during delay; cancelled');
+            return;
+        }
+
+        await generateJealousyMessage(resolved);
     }, delay);
+    return true;
 }
 
 /**
  * Generate and display a jealousy message from a specific character.
- * @param {string} characterId The jealous character's ID
+ * @param {{id:string,key:string,name:string,avatar:string}|string|number} characterTarget The jealous character
  */
-async function generateJealousyMessage(characterId) {
+async function generateJealousyMessage(characterTarget) {
     if (isGenerating) {
         console.log('[AutoPulse Lite] Already generating, skipping jealousy');
         toastr.warning('正在生成中，请稍候再试', 'AutoPulse Lite');
@@ -371,17 +634,23 @@ async function generateJealousyMessage(characterId) {
     }
 
     const ctx = SillyTavern.getContext();
-    const character = ctx.characters[characterId];
+    const ref = typeof characterTarget === 'object' && characterTarget?.key
+        ? findCharacterByKey(ctx, characterTarget.key)
+        : getCharacterRef(ctx, characterTarget);
+    const character = ref
+        ? (ctx.characters?.[Number(ref.id)] ?? ctx.characters?.[ref.id])
+        : null;
     if (!character) {
-        console.warn('[AutoPulse Lite] Character not found for jealousy:', characterId);
-        return;
+        console.warn('[AutoPulse Lite] Character not found for jealousy:', characterTarget);
+        return false;
     }
 
     const settings = getSettings();
-    const prompt = settings.jealousyPrompt?.trim() || JEALOUSY_PROMPT;
+    const rawPrompt = settings.jealousyPrompt?.trim() || JEALOUSY_PROMPT;
+    const prompt = expandOriginalCharacterMacros(rawPrompt, character, ctx);
     console.log('[AutoPulse Lite] Using jealousy prompt:', prompt.substring(0, 60) + '...');
 
-    console.log(`[AutoPulse Lite] Generating jealousy message from ${character.name} (id: ${characterId})...`);
+    console.log(`[AutoPulse Lite] Generating jealousy message from ${character.name} (key: ${ref.key})...`);
 
     isGenerating = true;
     try {
@@ -392,7 +661,7 @@ async function generateJealousyMessage(characterId) {
             responseLength: 150,
             removeReasoning: true,
             trimToSentence: true,
-            forceChId: characterId,
+            forceChId: ref.id,
         });
 
         console.log('[AutoPulse Lite] Jealousy raw result:', result);
@@ -400,7 +669,7 @@ async function generateJealousyMessage(characterId) {
         if (!result || result.trim().length === 0) {
             console.warn('[AutoPulse Lite] Jealousy message empty, skipping');
             toastr.warning('嫉妒消息生成为空', 'AutoPulse Lite');
-            return;
+            return false;
         }
 
         // Post-process string
@@ -426,7 +695,7 @@ async function generateJealousyMessage(characterId) {
         if (!cleaned) {
             console.warn('[AutoPulse Lite] Jealousy message empty after cleanup');
             toastr.warning('嫉妒消息清理后为空', 'AutoPulse Lite');
-            return;
+            return false;
         }
 
         const messageText = cleaned;
@@ -441,7 +710,7 @@ async function generateJealousyMessage(characterId) {
         }
 
         // Toast notification
-        toastr.info(`${character.name} 看起来有点嫉妒...`, 'AutoPulse Lite 💢', { timeOut: 5000 });
+        toastr.info(`${character.name} 看起来有点嫉妒...`, 'AutoPulse Lite 💢', { timeOut: 5000, escapeHtml: true });
 
         // Desktop notification
         if (settings.notifyDesktop) {
@@ -449,22 +718,22 @@ async function generateJealousyMessage(characterId) {
         }
 
         console.log(`[AutoPulse Lite] Jealousy message sent: "${messageText.substring(0, 80)}"`);
+        return true;
 
     } catch (e) {
         console.error('[AutoPulse Lite] Failed to generate jealousy message:', e);
-        toastr.error(`嫉妒消息生成失败: ${e.message}`, 'AutoPulse Lite');
+        toastr.error(`嫉妒消息生成失败: ${e.message}`, 'AutoPulse Lite', { escapeHtml: true });
+        return false;
     } finally {
         isGenerating = false;
     }
 }
 
-function escapeHtml(unsafe) {
-    return (unsafe || '').toString()
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
+function createTextElement(tagName, className, text = '') {
+    const element = document.createElement(tagName);
+    if (className) element.className = className;
+    element.textContent = String(text ?? '');
+    return element;
 }
 
 /**
@@ -489,17 +758,28 @@ function showJealousyPopup(name, avatarUrl, message) {
 
     const popup = document.createElement('div');
     popup.className = 'autopulse-jealousy-popup';
-    popup.innerHTML = `
-        <div class="autopulse-jealousy-header">
-            <img class="autopulse-jealousy-avatar" src="${avatarUrl || '/favicon.ico'}" alt="${escapeHtml(name)}" />
-            <span class="autopulse-jealousy-name">${escapeHtml(name)} 💢</span>
-            <span class="autopulse-jealousy-close fa-solid fa-xmark"></span>
-        </div>
-        <div class="autopulse-jealousy-body">${escapeHtml(message).substring(0, 200)}${message.length > 200 ? '...' : ''}</div>
-    `;
+    const safeName = String(name ?? '');
+    const messageText = String(message ?? '');
+    const header = createTextElement('div', 'autopulse-jealousy-header');
+    const avatar = document.createElement('img');
+    avatar.className = 'autopulse-jealousy-avatar';
+    avatar.setAttribute('src', String(avatarUrl || '/favicon.ico'));
+    avatar.setAttribute('alt', safeName);
+    const nameElement = createTextElement('span', 'autopulse-jealousy-name', `${safeName} 💢`);
+    const closeButton = createTextElement('span', 'autopulse-jealousy-close fa-solid fa-xmark');
+    const body = createTextElement(
+        'div',
+        'autopulse-jealousy-body',
+        `${messageText.slice(0, 200)}${messageText.length > 200 ? '...' : ''}`,
+    );
+    header.appendChild(avatar);
+    header.appendChild(nameElement);
+    header.appendChild(closeButton);
+    popup.appendChild(header);
+    popup.appendChild(body);
 
     // Close button
-    popup.querySelector('.autopulse-jealousy-close').addEventListener('click', () => {
+    closeButton.addEventListener('click', () => {
         popup.classList.add('autopulse-jealousy-exit');
         setTimeout(() => popup.remove(), 300);
     });
@@ -518,7 +798,7 @@ function showJealousyPopup(name, avatarUrl, message) {
 // ─── Desktop Notifications ───────────────────────────────────────────
 
 function sendDesktopNotification(characterName, message) {
-    if (!('Notification' in window)) return;
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
 
     if (Notification.permission === 'granted') {
         try {
@@ -704,7 +984,8 @@ function onJealousyEnabledChange() {
 
 function onJealousyChanceChange(value) {
     const settings = getSettings();
-    const v = Math.max(0, Math.min(100, Number(value) || 50));
+    const parsed = Number(value);
+    const v = Math.max(0, Math.min(100, Number.isFinite(parsed) ? parsed : 50));
     settings.jealousyChance = v;
     $('#autopulse_jealousy_chance').val(v);
     $('#autopulse_jealousy_chance_display').text(`${v}%`);
@@ -743,6 +1024,43 @@ function onJealousyPromptChange() {
     saveSettings();
 }
 
+function createJealousyCharacterChip(char, characterKey, index, isSelected, avatarUrl) {
+    const characterName = String(char?.name ?? '');
+    const chip = createTextElement(
+        'div',
+        `autopulse-char-chip${isSelected ? ' selected' : ''}`,
+    );
+    chip.setAttribute('data-key', String(characterKey));
+    chip.setAttribute('data-id', String(index));
+    chip.setAttribute('title', characterName);
+
+    const avatar = document.createElement('img');
+    avatar.className = 'autopulse-char-chip-avatar';
+    avatar.setAttribute('src', String(avatarUrl || '/favicon.ico'));
+    avatar.setAttribute('alt', characterName);
+    const name = createTextElement('span', 'autopulse-char-chip-name', characterName);
+
+    chip.addEventListener('click', () => {
+        const key = String(chip.getAttribute('data-key'));
+        const currSettings = getSettings();
+        normalizeJealousyCharacterKeys(currSettings, SillyTavern.getContext());
+
+        const selectedIndex = currSettings.jealousyCharacters.indexOf(key);
+        if (selectedIndex > -1) {
+            currSettings.jealousyCharacters.splice(selectedIndex, 1);
+            chip.classList.remove('selected');
+        } else {
+            currSettings.jealousyCharacters.push(key);
+            chip.classList.add('selected');
+        }
+        saveSettings();
+    });
+
+    chip.appendChild(avatar);
+    chip.appendChild(name);
+    return chip;
+}
+
 function updateJealousyCharPicker() {
     const settings = getSettings();
     const container = $('#autopulse_jealousy_chars');
@@ -752,40 +1070,23 @@ function updateJealousyCharPicker() {
     const chars = ctx.characters || [];
 
     if (chars.length === 0) {
-        container.html('<span class="autopulse-hint">没有找到角色。请先添加一些角色。</span>');
+        container.append(createTextElement('span', 'autopulse-hint', '没有找到角色。请先添加一些角色。'));
         return;
     }
 
-    const selectedChars = settings.jealousyCharacters || [];
+    const selectedChars = normalizeJealousyCharacterKeys(settings, ctx);
 
     chars.forEach((char, index) => {
-        const isSelected = selectedChars.includes(String(index));
+        const characterKey = getStableCharacterKey(char, index);
+        const isSelected = selectedChars.includes(characterKey);
         const avatarUrl = ctx.getThumbnailUrl('avatar', char.avatar) || '/favicon.ico';
-
-        const chip = $(`
-            <div class="autopulse-char-chip ${isSelected ? 'selected' : ''}" data-id="${index}" title="${escapeHtml(char.name)}">
-                <img class="autopulse-char-chip-avatar" src="${avatarUrl}" />
-                <span class="autopulse-char-chip-name">${escapeHtml(char.name)}</span>
-            </div>
-        `);
-
-        chip.on('click', function () {
-            const id = $(this).data('id').toString();
-            const currSettings = getSettings();
-            currSettings.jealousyCharacters = currSettings.jealousyCharacters || [];
-
-            const idx = currSettings.jealousyCharacters.indexOf(id);
-            if (idx > -1) {
-                currSettings.jealousyCharacters.splice(idx, 1);
-                $(this).removeClass('selected');
-            } else {
-                currSettings.jealousyCharacters.push(id);
-                $(this).addClass('selected');
-            }
-            saveSettings();
-        });
-
-        container.append(chip);
+        container.append(createJealousyCharacterChip(
+            char,
+            characterKey,
+            index,
+            isSelected,
+            avatarUrl,
+        ));
     });
 }
 
@@ -888,8 +1189,8 @@ function loadSettingsUI() {
 
     // Jealousy settings
     $('#autopulse_jealousy_enabled').prop('checked', settings.jealousyEnabled);
-    $('#autopulse_jealousy_chance').val(settings.jealousyChance || 50);
-    $('#autopulse_jealousy_chance_display').text(`${settings.jealousyChance || 50}%`);
+    $('#autopulse_jealousy_chance').val(settings.jealousyChance ?? 50);
+    $('#autopulse_jealousy_chance_display').text(`${settings.jealousyChance ?? 50}%`);
     $('#autopulse_jealousy_delay_min').val(settings.jealousyDelayMin || 30);
     $('#autopulse_jealousy_delay_min_display').text(`${settings.jealousyDelayMin || 30}s`);
     $('#autopulse_jealousy_delay_max').val(settings.jealousyDelayMax || 120);
@@ -965,8 +1266,9 @@ async function initExtension() {
     });
 
     $('#autopulse_test_jealousy').on('click', () => {
-        const charId = ctx.characterId;
-        if (!charId) {
+        const currentCtx = SillyTavern.getContext();
+        const charId = currentCtx.characterId;
+        if (!hasPrivateChat(currentCtx)) {
             toastr.warning('请先打开一个角色的聊天', 'AutoPulse Lite');
             return;
         }
@@ -993,7 +1295,10 @@ async function initExtension() {
 
     // Listen for user messages to reset the idle timer and handle pressure
     ctx.eventSource.on(ctx.eventTypes.MESSAGE_SENT, () => {
+        const currentCtx = SillyTavern.getContext();
+        if (!hasPrivateChat(currentCtx)) return;
         const settings = getSettings();
+        pressureChatKey = getChatKey(currentCtx);
 
         // Handle Return Reaction if pressure is high
         if (settings.pressureEnabled && pressureLevel > 0) {
@@ -1004,7 +1309,14 @@ async function initExtension() {
             updatePressureDisplay();
 
             // Allow SillyTavern to process the current message before generating reaction
-            setTimeout(() => {
+            const reactionTargetKey = pressureChatKey;
+            if (returnReactionTimeout) clearTimeout(returnReactionTimeout);
+            returnReactionTimeout = setTimeout(() => {
+                returnReactionTimeout = null;
+                if (getChatKey(SillyTavern.getContext()) !== reactionTargetKey) {
+                    pendingReturnReaction = false;
+                    return;
+                }
                 handleReturnReaction();
             }, 3000); // 3 second delay for dramatic pacing
         } else if (settings.pressureEnabled) {
@@ -1021,7 +1333,8 @@ async function initExtension() {
 
     // Listen for chat changes for jealousy system
     ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, () => {
-        const currentCharacterId = ctx.characterId;
+        const latestCtx = SillyTavern.getContext();
+        const currentRef = hasPrivateChat(latestCtx) ? getCharacterRef(latestCtx) : null;
 
         // Timer resets on chat switch
         if (getSettings().enabled) {
@@ -1029,20 +1342,22 @@ async function initExtension() {
         }
 
         // Jealousy Logic
-        if (previousCharacterId !== null && previousCharacterId !== currentCharacterId) {
-            tryTriggerJealousy(previousCharacterId);
+        if (previousCharacterRef && previousCharacterRef.key !== currentRef?.key) {
+            tryTriggerJealousy(previousCharacterRef);
         }
 
-        if (currentCharacterId !== undefined) {
-            previousCharacterId = currentCharacterId;
-        } else {
-            previousCharacterId = null; // Group chats or no chat selected
-        }
+        previousCharacterRef = currentRef;
+
+        // Pressure/return state belongs to one exact private chat. Never carry a
+        // delayed reaction into another chat window or a group.
+        clearPressureForChatChange(latestCtx);
+        updatePressureDisplay();
     });
 
     // Handle initial chat selection
-    if (ctx.characterId) {
-        previousCharacterId = ctx.characterId;
+    if (hasPrivateChat(ctx)) {
+        previousCharacterRef = getCharacterRef(ctx);
+        pressureChatKey = getChatKey(ctx);
     }
 
     console.log('[AutoPulse Lite] UI Extension initialized! (frontend-only mode)');
@@ -1050,11 +1365,71 @@ async function initExtension() {
 
 // ─── Entry Point ─────────────────────────────────────────────────────
 
-jQuery(async () => {
-    const ctx = SillyTavern.getContext();
+if (typeof jQuery === 'function') {
+    jQuery(async () => {
+        const ctx = SillyTavern.getContext();
 
-    // Wait for app to be ready
-    ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
-        await initExtension();
+        // Wait for app to be ready
+        ctx.eventSource.on(ctx.eventTypes.APP_READY, async () => {
+            await initExtension();
+        });
     });
-});
+}
+
+// Pure/testable surface. It is inert in SillyTavern and lets the repository's
+// Node test suite exercise race and persistence behavior without a browser.
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        DEFAULT_SETTINGS,
+        hasCharacterId,
+        isGroupChat,
+        hasPrivateChat,
+        getStableCharacterKey,
+        getCharacterRef,
+        findCharacterByKey,
+        getChatKey,
+        capturePrivateTarget,
+        targetStillActive,
+        normalizeJealousyCharacterKeys,
+        expandOriginalCharacterMacros,
+        verifyMessagePersisted,
+        appendAndPersistMessage,
+        emitCharacterMessageEvents,
+        clearPressureForChatChange,
+        handleTrigger,
+        handleReturnReaction,
+        tryTriggerJealousy,
+        generateJealousyMessage,
+        showJealousyPopup,
+        createJealousyCharacterChip,
+        onJealousyChanceChange,
+        __setState(values = {}) {
+            if (Object.hasOwn(values, 'isGenerating')) isGenerating = values.isGenerating;
+            if (Object.hasOwn(values, 'pressureLevel')) pressureLevel = values.pressureLevel;
+            if (Object.hasOwn(values, 'pendingReturnReaction')) pendingReturnReaction = values.pendingReturnReaction;
+            if (Object.hasOwn(values, 'returnReactionLevel')) returnReactionLevel = values.returnReactionLevel;
+            if (Object.hasOwn(values, 'pressureChatKey')) pressureChatKey = values.pressureChatKey;
+        },
+        __getState() {
+            return {
+                isGenerating,
+                pressureLevel,
+                pendingReturnReaction,
+                returnReactionLevel,
+                pressureChatKey,
+                jealousyTimeout,
+            };
+        },
+        __clearAsyncState() {
+            if (jealousyTimeout) clearTimeout(jealousyTimeout);
+            if (returnReactionTimeout) clearTimeout(returnReactionTimeout);
+            jealousyTimeout = null;
+            returnReactionTimeout = null;
+            isGenerating = false;
+            pressureLevel = 0;
+            pendingReturnReaction = false;
+            returnReactionLevel = 0;
+            pressureChatKey = null;
+        },
+    };
+}

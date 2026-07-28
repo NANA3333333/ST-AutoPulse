@@ -588,3 +588,323 @@
     opacity: 0.5;
     word-break: break-all;
 }
+
+/* ─── First-run guide and character scope ───────────────────────── */
+
+.autopulse-onboarding,
+.autopulse-character-scope {
+    margin: 10px 0;
+    padding: 12px;
+    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #7c9cff) 55%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #7c9cff) 10%, transparent);
+}
+
+.autopulse-onboarding-title,
+.autopulse-character-scope-heading {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.autopulse-onboarding-title > .fa-solid,
+.autopulse-character-scope-heading > .fa-solid {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--SmartThemeQuoteColor, #7c9cff);
+    color: #fff;
+    flex: 0 0 auto;
+}
+
+.autopulse-onboarding-steps {
+    display: grid;
+    gap: 8px;
+    margin: 12px 0;
+    padding: 0;
+    list-style: none;
+}
+
+.autopulse-onboarding-steps li {
+    display: flex;
+    gap: 9px;
+    align-items: flex-start;
+}
+
+.autopulse-onboarding-steps li > span {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #7c9cff) 75%, #000);
+    color: #fff;
+    font-weight: 700;
+    flex: 0 0 auto;
+}
+
+.autopulse-onboarding-steps li div,
+.autopulse-character-scope-heading div {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.autopulse-onboarding-steps small,
+#autopulse_scope_notice {
+    opacity: 0.78;
+    line-height: 1.45;
+}
+
+.autopulse-onboarding-actions,
+.autopulse-tour-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.autopulse-onboarding-actions > .menu_button,
+.autopulse-tour-actions > .menu_button {
+    display: inline-flex;
+    width: auto !important;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    line-height: 1.35;
+    writing-mode: horizontal-tb;
+    word-break: keep-all;
+}
+
+.autopulse-onboarding-actions > .menu_button {
+    min-width: 9rem;
+    flex: 1 1 9rem;
+    white-space: normal;
+}
+
+.autopulse-tour-actions > .menu_button {
+    min-width: 5.5rem;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.autopulse-tour-restart {
+    width: fit-content;
+    margin-top: 10px;
+    font-size: 0.84em;
+}
+
+.autopulse-character-scope {
+    border-color: color-mix(in srgb, #4caf50 55%, transparent);
+    background: color-mix(in srgb, #4caf50 9%, transparent);
+}
+
+#autopulse_scope_notice {
+    display: block;
+    margin-top: 9px;
+}
+
+#autopulse_scope_notice.is-warning {
+    color: #ffb74d;
+    opacity: 1;
+}
+
+.autopulse-technical-id {
+    margin-top: 7px;
+    font-size: 0.78em;
+    opacity: 0.7;
+}
+
+.autopulse-technical-id code {
+    display: block;
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+}
+
+#autopulse_settings :is(button, input, textarea, select, .menu_button):focus-visible {
+    outline: 2px solid var(--SmartThemeQuoteColor, #7c9cff);
+    outline-offset: 2px;
+}
+
+#autopulse_settings [disabled],
+#autopulse_settings .menu_button.disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+}
+
+/* Coachmark tour. The highlighted real control receives the large shadow, so
+   it remains visually connected to the arrow without cloning or intercepting it. */
+html.autopulse-tour-active {
+    /* SillyTavern 1.18 applies translateZ/perspective to <html> as a blur
+       flicker workaround. Those properties otherwise turn <html> into the
+       containing block for fixed descendants and can place a mobile coachmark
+       outside the viewport. Disable them only while the short guide is open. */
+    -webkit-transform: none !important;
+    transform: none !important;
+    -webkit-perspective: none !important;
+    perspective: none !important;
+}
+
+.autopulse-tour-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100102;
+    pointer-events: none;
+}
+
+.autopulse-tour-target {
+    position: relative !important;
+    z-index: 100101 !important;
+    outline: 3px solid #65a9ff !important;
+    outline-offset: 4px;
+    border-radius: 6px;
+    box-shadow: 0 0 0 9999px rgba(5, 8, 15, 0.68), 0 0 0 7px rgba(101, 169, 255, 0.25) !important;
+}
+
+.autopulse-tour-popover {
+    position: fixed;
+    z-index: 1;
+    width: min(350px, calc(100vw - 24px));
+    max-height: min(70vh, 430px);
+    overflow: auto;
+    padding: 15px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 12px;
+    background: var(--SmartThemeBlurTintColor, #20232b);
+    color: var(--SmartThemeBodyColor, #f5f5f5);
+    box-shadow: 0 14px 44px rgba(0, 0, 0, 0.48);
+    pointer-events: auto;
+}
+
+.autopulse-tour-popover::before {
+    content: "";
+    position: absolute;
+    width: 13px;
+    height: 13px;
+    background: inherit;
+    border: inherit;
+    transform: rotate(45deg);
+}
+
+.autopulse-tour-popover[data-placement="right"]::before {
+    left: -8px;
+    top: calc(50% - 7px);
+    border-right: 0;
+    border-top: 0;
+}
+
+.autopulse-tour-popover[data-placement="left"]::before {
+    right: -8px;
+    top: calc(50% - 7px);
+    border-left: 0;
+    border-bottom: 0;
+}
+
+.autopulse-tour-popover[data-placement="bottom"]::before {
+    top: -8px;
+    left: calc(50% - 7px);
+    border-right: 0;
+    border-bottom: 0;
+}
+
+.autopulse-tour-popover[data-placement="top"]::before {
+    bottom: -8px;
+    left: calc(50% - 7px);
+    border-left: 0;
+    border-top: 0;
+}
+
+.autopulse-tour-popover.is-detached::before,
+.autopulse-tour-popover[data-placement="center"]::before {
+    display: none;
+}
+
+.autopulse-tour-popover h3 {
+    margin: 8px 0;
+    font-size: 1.05rem;
+}
+
+.autopulse-tour-body {
+    margin: 0 0 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+}
+
+.autopulse-tour-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.82em;
+    opacity: 0.82;
+}
+
+.autopulse-tour-skip {
+    min-height: 32px;
+    padding: 3px 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.autopulse-tour-actions {
+    justify-content: flex-end;
+}
+
+@media (max-width: 600px) {
+    .autopulse-onboarding,
+    .autopulse-character-scope {
+        padding: 10px;
+        border-radius: 8px;
+    }
+
+    .autopulse-interval-control,
+    .autopulse-model-picker,
+    .autopulse-modal-footer {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .autopulse-number-input {
+        width: 100% !important;
+        min-height: 40px;
+    }
+
+    #autopulse_settings .menu_button,
+    #autopulse_settings button {
+        min-height: 40px;
+    }
+
+    #autopulse_settings .autopulse-onboarding-actions > .menu_button {
+        width: 100% !important;
+        flex-basis: 100%;
+    }
+
+    .autopulse-tour-popover {
+        left: 12px !important;
+        top: auto !important;
+        right: 12px;
+        bottom: 12px;
+        bottom: max(12px, env(safe-area-inset-bottom, 0px));
+        width: auto;
+        max-height: 48vh;
+    }
+
+    .autopulse-tour-popover::before {
+        display: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #autopulse_settings *,
+    #autopulse_settings *::before,
+    #autopulse_settings *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}

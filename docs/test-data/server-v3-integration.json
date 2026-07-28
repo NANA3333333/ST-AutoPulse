@@ -1,0 +1,195 @@
+{
+  "generatedAt": "2026-07-27T04:59:47.157Z",
+  "environment": {
+    "sillyTavernVersion": "1.18.0",
+    "nodeVersion": "v24.14.0",
+    "endpoint": "http://127.0.0.1:8001/api/plugins/autopulse",
+    "pluginSha256": "68c357ba5676a2033fb800ffd574bb3e8200629d6c0feec009c96c35f49d2c17"
+  },
+  "http": {
+    "startupStatus": 200,
+    "aliceClaim": 200,
+    "bobCreate": 200,
+    "twoTimerStatus": 200,
+    "resetAlice": 200,
+    "resetBob": 200,
+    "legacyDefaultPosts": [
+      200,
+      200
+    ]
+  },
+  "checks": [
+    {
+      "name": "startup advertises API v3",
+      "passed": true,
+      "evidence": {
+        "apiVersion": 3
+      }
+    },
+    {
+      "name": "startup advertises character_timers_v1",
+      "passed": true,
+      "evidence": {
+        "capabilities": [
+          "character_timers_v1",
+          "durable_event_queue_v1",
+          "scheduled_task_outbox_v1",
+          "character_identity_migration_v1",
+          "jealousy_config_migration_v1"
+        ]
+      }
+    },
+    {
+      "name": "legacy no-key default is quarantined at startup",
+      "passed": true,
+      "evidence": {
+        "timer": {
+          "enabled": false,
+          "pausedReason": "legacy_missing_character_key",
+          "characterKey": null,
+          "characterId": 1,
+          "intervalMinutes": 2,
+          "prompt": "弥拉：风险百分比与工程判断",
+          "nextTriggerAt": 1785116327467
+        },
+        "activeTimers": []
+      }
+    },
+    {
+      "name": "Alice atomically claims default into her canonical timer",
+      "passed": true,
+      "evidence": {
+        "status": 200,
+        "timerId": "character:1gvyui8:105f9ak",
+        "migratedFromTimerId": "default"
+      }
+    },
+    {
+      "name": "Bob receives a different canonical timer",
+      "passed": true,
+      "evidence": {
+        "status": 200,
+        "aliceId": "character:1gvyui8:105f9ak",
+        "bobId": "character:qbv4qb:1ppezcf"
+      }
+    },
+    {
+      "name": "status contains two independently enabled character timers",
+      "passed": true,
+      "evidence": {
+        "characterTimerIds": [
+          "character:1gvyui8:105f9ak",
+          "character:qbv4qb:1ppezcf"
+        ],
+        "activeTimers": [
+          "character:1gvyui8:105f9ak",
+          "character:qbv4qb:1ppezcf"
+        ],
+        "alice": {
+          "enabled": true,
+          "pausedReason": null,
+          "characterKey": "avatar:integration-alice.png",
+          "characterId": "integration-alice",
+          "intervalMinutes": 30,
+          "prompt": "Alice integration roleplay prompt",
+          "nextTriggerAt": 1785128755423
+        },
+        "bob": {
+          "enabled": true,
+          "pausedReason": null,
+          "characterKey": "avatar:integration-bob.png",
+          "characterId": "integration-bob",
+          "intervalMinutes": 45,
+          "prompt": "Bob integration roleplay prompt",
+          "nextTriggerAt": 1785131095436
+        }
+      }
+    },
+    {
+      "name": "resetting Alice changes Alice only",
+      "passed": true,
+      "evidence": {
+        "status": 200,
+        "aliceBefore": 1785128755423,
+        "aliceAfter": 1785128755499,
+        "bobBefore": 1785131095436,
+        "bobAfter": 1785131095436
+      }
+    },
+    {
+      "name": "resetting Bob changes Bob only",
+      "passed": true,
+      "evidence": {
+        "status": 200,
+        "aliceBefore": 1785128755499,
+        "aliceAfter": 1785128755499,
+        "bobBefore": 1785131095436,
+        "bobAfter": 1785131095535
+      }
+    },
+    {
+      "name": "two unmarked legacy posts still share one default singleton",
+      "passed": true,
+      "evidence": {
+        "defaultTimerCount": 1,
+        "default": {
+          "enabled": false,
+          "pausedReason": null,
+          "characterKey": null,
+          "characterId": "888",
+          "intervalMinutes": 90,
+          "prompt": "Legacy singleton second",
+          "nextTriggerAt": null
+        },
+        "preservedCharacterTimers": [
+          "character:1gvyui8:105f9ak",
+          "character:qbv4qb:1ppezcf"
+        ]
+      }
+    }
+  ],
+  "allPassed": true,
+  "finalStatus": {
+    "apiVersion": 3,
+    "capabilities": [
+      "character_timers_v1",
+      "durable_event_queue_v1",
+      "scheduled_task_outbox_v1",
+      "character_identity_migration_v1",
+      "jealousy_config_migration_v1"
+    ],
+    "activeTimers": [
+      "character:1gvyui8:105f9ak",
+      "character:qbv4qb:1ppezcf"
+    ],
+    "timers": {
+      "character:1gvyui8:105f9ak": {
+        "enabled": true,
+        "pausedReason": null,
+        "characterKey": "avatar:integration-alice.png",
+        "characterId": "integration-alice",
+        "intervalMinutes": 30,
+        "prompt": "Alice integration roleplay prompt",
+        "nextTriggerAt": 1785128755499
+      },
+      "character:qbv4qb:1ppezcf": {
+        "enabled": true,
+        "pausedReason": null,
+        "characterKey": "avatar:integration-bob.png",
+        "characterId": "integration-bob",
+        "intervalMinutes": 45,
+        "prompt": "Bob integration roleplay prompt",
+        "nextTriggerAt": 1785131095535
+      },
+      "default": {
+        "enabled": false,
+        "pausedReason": null,
+        "characterKey": null,
+        "characterId": "888",
+        "intervalMinutes": 90,
+        "prompt": "Legacy singleton second",
+        "nextTriggerAt": null
+      }
+    }
+  }
+}
