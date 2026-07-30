@@ -1,0 +1,538 @@
+{
+  "schemaVersion": 1,
+  "runId": "380c422a-138f-4393-a132-e881c91663d3",
+  "generatedAt": "2026-07-30T03:03:01.382Z",
+  "result": "PASS",
+  "fixtureReplay": true,
+  "providerCallThisRun": false,
+  "scopeResult": {
+    "currentSourceUiAndPluginPaths": "PASS",
+    "freshDeepSeekProviderConnectivity": "BLOCKED_BY_EXECUTION_ENVIRONMENT"
+  },
+  "testType": "ST-AutoPulse 2.3.0 current-source SillyTavern 1.18.0 live UI acceptance",
+  "providerBlockThisRun": {
+    "provider": "DeepSeek official",
+    "host": "api.deepseek.com",
+    "observedErrors": [
+      "Node getaddrinfo EAI_AGAIN",
+      "egress proxy HTTP 502"
+    ],
+    "note": "No fresh provider success is claimed by this report."
+  },
+  "replaySource": {
+    "primaryFile": "ST-AutoPulse/docs/test-data/live-ui-acceptance.json",
+    "originalRunId": "71106c21-9479-4564-a421-c4d1fa618e54",
+    "providerAtOriginalRun": "DeepSeek official",
+    "modelAtOriginalRun": "deepseek-v4-flash",
+    "additionalFixtureFiles": [
+      "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "../ChatPulseGroupLogic/docs/test-data/v040-deepseek-v4-flash-live-roleplay.json"
+    ]
+  },
+  "transport": {
+    "kind": "local OpenAI-compatible fixture replay server",
+    "endpoint": "http://127.0.0.1:9135/v1/chat/completions",
+    "note": "Current 2.3.0 frontend and server-plugin code paths executed live. The endpoint returned text captured in prior real DeepSeek runs."
+  },
+  "independentJealousyApiEvidence": {
+    "configuredPerCharacter": "沈砚秋",
+    "endpointShownRedactedIn": "29-v230-jealousy-independent-api.png",
+    "customUrlHitCount": 4,
+    "routeWording": "configured per-character independent endpoint / custom URL hit",
+    "disclaimer": "This proves current-source independent-route selection and request handling against the local compatible endpoint; it is not a fresh provider-direct connectivity claim."
+  },
+  "source": {
+    "root": "ST-AutoPulse",
+    "version": "2.3.0",
+    "hashes": {
+      "index.js": "641fb83e2a372da54d181e31b8c0fafaca59092597334192cd852bb4c7674cbd",
+      "settings.html": "21963f8289df8f1ae08b0cf3cd90a3e89ff08e9b0cf794d7407f824a6075b2b1",
+      "style.css": "42632259a5913577ca5070875a9f7b80652d8380b804c8179d22d2a0ad020840",
+      "manifest.json": "78846ccc79ab45261e835c483711830b7058c66724933302965ec0a4ab9eba94",
+      "poll-worker.js": "c63e3ccce2b37b11272a63433c83ed29ab4c7eca21439f97d904e11340f32dd6",
+      "server-plugin/index.js": "bfac9f01b561f38b84bc2fccc89306cbddaf0ec0badfd11e081b5ce134fb5d9f"
+    }
+  },
+  "runtime": {
+    "sillyTavernVersion": "1.18.0",
+    "url": "http://127.0.0.1:8135",
+    "browser": "@sparticuz/chromium + Playwright",
+    "viewport": {
+      "width": 1440,
+      "height": 1000
+    }
+  },
+  "roles": [
+    "沈砚秋",
+    "弥拉·周"
+  ],
+  "calls": [
+    {
+      "sequence": 1,
+      "routeEvidence": "SillyTavern default custom API route hit",
+      "capturedAction": "shenPrivateTriggerNow",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "signals": {
+        "jealousy": false,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "live-ui-acceptance:roles.shen.autoPulse",
+      "replaySource": "ST-AutoPulse/docs/test-data/live-ui-acceptance.json",
+      "replayRunId": "71106c21-9479-4564-a421-c4d1fa618e54",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 2,
+      "routeEvidence": "SillyTavern default custom API route hit",
+      "capturedAction": "miraPrivateTriggerNow",
+      "role": "弥拉·周",
+      "modelRequested": "autopulse-replay-v1",
+      "signals": {
+        "jealousy": false,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "live-ui-acceptance:roles.mira.autoPulse",
+      "replaySource": "ST-AutoPulse/docs/test-data/live-ui-acceptance.json",
+      "replayRunId": "71106c21-9479-4564-a421-c4d1fa618e54",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 3,
+      "routeEvidence": "SillyTavern default custom API route hit",
+      "capturedAction": "scheduledTaskFire",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "signals": {
+        "jealousy": false,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": true
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_1",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 4,
+      "routeEvidence": "SillyTavern default custom API route hit",
+      "capturedAction": "pressureLevel3Trigger",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "signals": {
+        "jealousy": false,
+        "pressure": true,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_2",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 5,
+      "routeEvidence": "SillyTavern default custom API route hit",
+      "capturedAction": "returnReactionTrigger",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "signals": {
+        "jealousy": false,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_3",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 6,
+      "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "messageCount": 7,
+      "signals": {
+        "jealousy": true,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "live-ui-acceptance:roles.shen.autoPulse",
+      "replaySource": "ST-AutoPulse/docs/test-data/live-ui-acceptance.json",
+      "replayRunId": "71106c21-9479-4564-a421-c4d1fa618e54",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 7,
+      "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "messageCount": 7,
+      "signals": {
+        "jealousy": true,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_1",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 8,
+      "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "messageCount": 7,
+      "signals": {
+        "jealousy": true,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_2",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    },
+    {
+      "sequence": 9,
+      "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+      "role": "沈砚秋",
+      "modelRequested": "autopulse-replay-v1",
+      "messageCount": 7,
+      "signals": {
+        "jealousy": true,
+        "pressure": false,
+        "returnReaction": false,
+        "scheduledTask": false
+      },
+      "fixtureId": "deepseek-airp-exploratory:A_AUTO_3",
+      "replaySource": "ST-AutoPulse/docs/test-data/deepseek-airp-exploratory.json",
+      "replayRunId": "2026-07-27T01:05:18.376Z",
+      "providerCallThisRun": false
+    }
+  ],
+  "checks": [
+    {
+      "id": "current_source_version",
+      "pass": true,
+      "detail": "2.3.0"
+    },
+    {
+      "id": "all_14_runtime_screenshots_present",
+      "pass": true,
+      "detail": [
+        {
+          "file": "20-v230-shen-private-settings.png",
+          "bytes": 149631
+        },
+        {
+          "file": "21-v230-shen-private-message.png",
+          "bytes": 81022
+        },
+        {
+          "file": "22-v230-mira-private-settings.png",
+          "bytes": 150741
+        },
+        {
+          "file": "23-v230-mira-private-message.png",
+          "bytes": 76038
+        },
+        {
+          "file": "24-v230-scheduled-task-settings.png",
+          "bytes": 137027
+        },
+        {
+          "file": "25-v230-scheduled-task-fired.png",
+          "bytes": 99837
+        },
+        {
+          "file": "26-v230-pressure-level3-settings.png",
+          "bytes": 146341
+        },
+        {
+          "file": "27-v230-pressure-message.png",
+          "bytes": 131712
+        },
+        {
+          "file": "28-v230-return-reaction.png",
+          "bytes": 152276
+        },
+        {
+          "file": "29-v230-jealousy-independent-api.png",
+          "bytes": 190939
+        },
+        {
+          "file": "30-v230-jealousy-four-persistent.png",
+          "bytes": 205175
+        },
+        {
+          "file": "31-v230-jealousy-after-close.png",
+          "bytes": 186487
+        },
+        {
+          "file": "32-v230-slash-status.png",
+          "bytes": 159243
+        },
+        {
+          "file": "33-v230-native-group-refusal-with-cpgl.png",
+          "bytes": 159971
+        }
+      ]
+    },
+    {
+      "id": "two_private_role_timers_remain_independent",
+      "pass": true,
+      "detail": [
+        {
+          "characterName": "沈砚秋",
+          "intervalMinutes": 5,
+          "enabled": true,
+          "timerScope": "character"
+        },
+        {
+          "characterName": "弥拉·周",
+          "intervalMinutes": 20,
+          "enabled": true,
+          "timerScope": "character"
+        }
+      ]
+    },
+    {
+      "id": "scheduled_task_fired_once",
+      "pass": true,
+      "detail": [
+        {
+          "name": "巡夜提醒",
+          "repeatType": "once",
+          "enabled": false,
+          "lastFiredMinute": "2026-07-29-19:52-local"
+        }
+      ]
+    },
+    {
+      "id": "private_pressure_return_and_task_routes_hit",
+      "pass": true,
+      "detail": [
+        {
+          "sequence": 1,
+          "capturedAction": "shenPrivateTriggerNow",
+          "signals": {
+            "jealousy": false,
+            "pressure": false,
+            "returnReaction": false,
+            "scheduledTask": false
+          },
+          "fixtureId": "live-ui-acceptance:roles.shen.autoPulse"
+        },
+        {
+          "sequence": 2,
+          "capturedAction": "miraPrivateTriggerNow",
+          "signals": {
+            "jealousy": false,
+            "pressure": false,
+            "returnReaction": false,
+            "scheduledTask": false
+          },
+          "fixtureId": "live-ui-acceptance:roles.mira.autoPulse"
+        },
+        {
+          "sequence": 3,
+          "capturedAction": "scheduledTaskFire",
+          "signals": {
+            "jealousy": false,
+            "pressure": false,
+            "returnReaction": false,
+            "scheduledTask": true
+          },
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_1"
+        },
+        {
+          "sequence": 4,
+          "capturedAction": "pressureLevel3Trigger",
+          "signals": {
+            "jealousy": false,
+            "pressure": true,
+            "returnReaction": false,
+            "scheduledTask": false
+          },
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_2"
+        },
+        {
+          "sequence": 5,
+          "capturedAction": "returnReactionTrigger",
+          "signals": {
+            "jealousy": false,
+            "pressure": false,
+            "returnReaction": false,
+            "scheduledTask": false
+          },
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_3"
+        }
+      ]
+    },
+    {
+      "id": "four_independent_jealousy_custom_url_hits",
+      "pass": true,
+      "detail": [
+        {
+          "sequence": 6,
+          "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+          "jealousy": true,
+          "modelRequested": "autopulse-replay-v1",
+          "fixtureId": "live-ui-acceptance:roles.shen.autoPulse"
+        },
+        {
+          "sequence": 7,
+          "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+          "jealousy": true,
+          "modelRequested": "autopulse-replay-v1",
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_1"
+        },
+        {
+          "sequence": 8,
+          "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+          "jealousy": true,
+          "modelRequested": "autopulse-replay-v1",
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_2"
+        },
+        {
+          "sequence": 9,
+          "routeEvidence": "configured per-character independent endpoint / custom URL hit",
+          "jealousy": true,
+          "modelRequested": "autopulse-replay-v1",
+          "fixtureId": "deepseek-airp-exploratory:A_AUTO_3"
+        }
+      ]
+    },
+    {
+      "id": "jealousy_cards_persist_until_x",
+      "pass": true,
+      "detail": "UI assertions observed 4 cards after 15 seconds, then 3 cards after clicking one X."
+    },
+    {
+      "id": "native_group_boundary_and_cpgl_coexistence",
+      "pass": true,
+      "detail": {
+        "name": "夜航打捞讨论组",
+        "members": [
+          "shen_yanqiu.png",
+          "mira_zhou.png"
+        ]
+      }
+    },
+    {
+      "id": "provider_not_called_this_run",
+      "pass": true,
+      "detail": false
+    },
+    {
+      "id": "test_credentials_removed",
+      "pass": true,
+      "detail": {
+        "sillyTavernSecretKeys": [],
+        "jealousyConfigFileCount": 0
+      }
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "20-v230-shen-private-settings.png",
+      "evidence": "沈砚秋独立私聊计时器（5 分钟）与角色提示词",
+      "bytes": 149631,
+      "sha256": "b0f5bfef8268e5cfb9ea68c1ba90335103a72f184e9be191c65461dee15f2715"
+    },
+    {
+      "file": "21-v230-shen-private-message.png",
+      "evidence": "沈砚秋主动私聊实际生成消息",
+      "bytes": 81022,
+      "sha256": "cfb8a57ca7a720b8ced01656e6597fedb06c4b422b42f8af9c0ddc815ea8861d"
+    },
+    {
+      "file": "22-v230-mira-private-settings.png",
+      "evidence": "弥拉·周独立私聊计时器（20 分钟）与角色提示词",
+      "bytes": 150741,
+      "sha256": "0d3983fa91fc565c5459b1eed22c8d363c9d38549662302014fdfbcaf8590935"
+    },
+    {
+      "file": "23-v230-mira-private-message.png",
+      "evidence": "弥拉·周主动私聊实际生成消息",
+      "bytes": 76038,
+      "sha256": "6ad26d472ead1385c9226cb85619b4db84fb75229493bf0e6b554150c8c3ba3f"
+    },
+    {
+      "file": "24-v230-scheduled-task-settings.png",
+      "evidence": "一次性“巡夜提醒”定时任务设置",
+      "bytes": 137027,
+      "sha256": "e0aeff67183916df622dd369d42e549dec12b99b63d2170c7c260a38b83c4f2e"
+    },
+    {
+      "file": "25-v230-scheduled-task-fired.png",
+      "evidence": "定时任务到点后实际发出消息",
+      "bytes": 99837,
+      "sha256": "87a037daee598b9162db5140be00a15fb94820d90b8d6660cacc3843d1042ce5"
+    },
+    {
+      "file": "26-v230-pressure-level3-settings.png",
+      "evidence": "私聊压力等级 3 设置状态",
+      "bytes": 146341,
+      "sha256": "1fbca6897253956f202a3c9dd39b61d6813de914bab46b1c83ce080efe78447c"
+    },
+    {
+      "file": "27-v230-pressure-message.png",
+      "evidence": "压力联动实际生成消息",
+      "bytes": 131712,
+      "sha256": "d4a1c5b3328319f300fa9615eb6193993b409a6d6e29c907c0300b08a6e5870d"
+    },
+    {
+      "file": "28-v230-return-reaction.png",
+      "evidence": "用户回归反应实际生成消息",
+      "bytes": 152276,
+      "sha256": "2c616d581a43e7e49460ff4b47c09cdd38bf0b14a56c5ed7c237d635e0a56a6e"
+    },
+    {
+      "file": "29-v230-jealousy-independent-api.png",
+      "evidence": "沈砚秋嫉妒消息独立 API 配置；证据图中密码已清空",
+      "bytes": 190939,
+      "sha256": "aad66488b25aa9f64ec2897e8afa7c72b86a0f995bbcf5bd3ac71c166fc82e2e"
+    },
+    {
+      "file": "30-v230-jealousy-four-persistent.png",
+      "evidence": "4 条嫉妒卡片在等待 15 秒后仍保留",
+      "bytes": 205175,
+      "sha256": "4735fa00e4ad77de317bee8bcdba9a966c3f0b4d04cca1925aa8f5cb98f46381"
+    },
+    {
+      "file": "31-v230-jealousy-after-close.png",
+      "evidence": "点击一条卡片的 X 后仅该条消失，剩余 3 条",
+      "bytes": 186487,
+      "sha256": "1886bd75e9b49715293485b5d38fd9c2174b589c039430329fa723bb6dcc25ee"
+    },
+    {
+      "file": "32-v230-slash-status.png",
+      "evidence": "/autopulse status Slash 命令实际输出",
+      "bytes": 159243,
+      "sha256": "e498453741bcbc8845d0cea8c6ceea9787e6bf856c9e822d980cc0c43c8f3d8a"
+    },
+    {
+      "file": "33-v230-native-group-refusal-with-cpgl.png",
+      "evidence": "原生 ST 群聊中 AutoPulse 拒绝私聊计时，同时 CPGL 共存",
+      "bytes": 159971,
+      "sha256": "92bae9a14427f9c032ca881a9dc8c7463100833167ae26d2f03c23f0b9508899"
+    }
+  ],
+  "cleanup": {
+    "userProviderSecretPersisted": false,
+    "localReplaySecretRemoved": true,
+    "perCharacterJealousyConfigRemoved": true
+  }
+}

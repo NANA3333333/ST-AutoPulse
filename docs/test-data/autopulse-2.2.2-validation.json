@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": "2.2.2",
+  "testedAt": "2026-07-29",
+  "result": "PASS_WITHOUT_NEW_BROWSER_SCREENSHOT",
+  "automatedTests": {
+    "total": 171,
+    "passed": 171,
+    "failed": 0,
+    "mainClient": 106,
+    "serverPlugin": 46,
+    "liteClient": 19,
+    "command": "npm run verify"
+  },
+  "jealousyNotification": {
+    "main": {
+      "autoDismissTimersCreated": 0,
+      "automaticThreeMessageEviction": false,
+      "explicitCloseRequiredWithinPageSession": true,
+      "targetedCloseVerified": true,
+      "completeMessageBeyond200CharactersVerified": true
+    },
+    "lite": {
+      "autoDismissTimersCreated": 0,
+      "automaticThreeMessageEviction": false,
+      "explicitCloseRequiredWithinPageSession": true,
+      "targetedCloseVerified": true,
+      "completeMessageBeyond200CharactersVerified": true
+    }
+  },
+  "offlineQueueSafety": {
+    "startupBacklogRequiresDecision": true,
+    "pendingPollCannotBypassReview": true,
+    "inFlightPendingResponseRechecksGate": true,
+    "clearWithoutPrivateChatCallsModel": false,
+    "clearFailurePreservesQueue": true,
+    "confirmedCharacterAndChatAreFrozen": true,
+    "longSleepGapForcesDurableReview": true,
+    "pollFailureWhileAlreadyDisconnectedInvalidatesReview": true,
+    "roleActivationRechecksInactiveRoleBacklog": true,
+    "staleReviewResponseCannotReopenConsumption": true,
+    "failedGenerationPausesAutomaticRetry": true,
+    "failedConfirmedReplayAcknowledgesEvent": false,
+    "failedConfirmedReplayWarnsRetryMayCallModelAgain": true,
+    "pluginRequestTimeoutSeconds": 20,
+    "clearAlsoRemovesScheduledTaskOutbox": true,
+    "failedOutboxClearPreservesQueuedCopies": true
+  },
+  "independentJealousyApiPrivacy": {
+    "contextDepthZeroReadsPrivateChat": false,
+    "contextDepthZeroSendsPrivateChatMessages": false,
+    "characterDefinitionAndInstructionStillSentAtZero": true
+  },
+  "sillyTavernRuntime": {
+    "version": "1.18.0",
+    "serverPluginApiVersion": 3,
+    "frontendFilesHashMatched": 5,
+    "serverPluginHashMatched": true,
+    "seededQueueBefore": 2,
+    "deleteQueueResponse": {
+      "success": true,
+      "removed": 2,
+      "queueSize": 0
+    },
+    "queueAfter": 0,
+    "statusQueueAfter": 0,
+    "result": "PASS"
+  },
+  "browserVisualValidation": {
+    "attempted": true,
+    "result": "NOT_RUN_FOR_2.2.2",
+    "reason": "The attached cloud browser rejected local loopback URLs, so it could not open the locally running SillyTavern instance.",
+    "newScreenshotsClaimed": 0,
+    "archivedEvidence": {
+      "onboarding221": "onboarding-2.2.1-browser.json",
+      "screenshots": "docs/screenshots/01-17"
+    }
+  },
+  "sourceSha256": {
+    "index.js": "d857f359a32938b678eee32bd7cd0003a39241a6abc45171e38c98231d4ec97a",
+    "settings.html": "f75f3cf87729ba881f94956f863b3bbe457ac32cd0306701258d08c16386dfe0",
+    "style.css": "1c6d5964e176950c711c6c55e5353352c81a130921b492062d6e18556f974311",
+    "manifest.json": "87f86e0c765bf9de30b1674b22d929fb280b13c993f8fbd228920c5cccf935d8",
+    "poll-worker.js": "c63e3ccce2b37b11272a63433c83ed29ab4c7eca21439f97d904e11340f32dd6",
+    "server-plugin/index.js": "bfac9f01b561f38b84bc2fccc89306cbddaf0ec0badfd11e081b5ce134fb5d9f",
+    "ST-AutoPulse-Lite/index.js": "0be5f957a9d6197d29bb56498bba84dd970d7456e91121d6191c05632f8cf7cb",
+    "ST-AutoPulse-Lite/style.css": "73510a309056a23a23cfd747c39b30f21cf6b334adc08d0255a34cae1164943b",
+    "ST-AutoPulse-Lite/manifest.json": "477aedead23b813b9672eed4caa28f6bf1fbaf43195d80a5da940af7845eb526"
+  },
+  "secretsIncluded": false
+}

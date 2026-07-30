@@ -1500,9 +1500,17 @@ async function init(router) {
 
     router.delete('/queue', (_req, res) => {
         try {
+            const removed = loadQueue().length;
+            const data = loadData();
+            const scheduledOutboxSize = Object.keys(data.scheduledTaskOutbox || {}).length;
+            if (scheduledOutboxSize > 0) {
+                const nextData = cloneJson(data);
+                nextData.scheduledTaskOutbox = {};
+                saveData(nextData);
+            }
             saveQueue([]);
             pendingEvents.clear();
-            res.json({ success: true });
+            res.json({ success: true, removed, queueSize: 0 });
         } catch (error) {
             writeJsonResponseError(res, error);
         }

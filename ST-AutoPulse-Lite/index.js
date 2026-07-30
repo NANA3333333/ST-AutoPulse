@@ -751,11 +751,6 @@ function showJealousyPopup(name, avatarUrl, message) {
         document.body.appendChild(container);
     }
 
-    // Limit to 3 popups max
-    while (container.children.length >= 3) {
-        container.removeChild(container.firstChild);
-    }
-
     const popup = document.createElement('div');
     popup.className = 'autopulse-jealousy-popup';
     const safeName = String(name ?? '');
@@ -766,11 +761,14 @@ function showJealousyPopup(name, avatarUrl, message) {
     avatar.setAttribute('src', String(avatarUrl || '/favicon.ico'));
     avatar.setAttribute('alt', safeName);
     const nameElement = createTextElement('span', 'autopulse-jealousy-name', `${safeName} 💢`);
-    const closeButton = createTextElement('span', 'autopulse-jealousy-close fa-solid fa-xmark');
+    const closeButton = createTextElement('button', 'autopulse-jealousy-close', '×');
+    closeButton.setAttribute('type', 'button');
+    closeButton.setAttribute('aria-label', `关闭 ${safeName} 的嫉妒消息`);
+    closeButton.setAttribute('title', '关闭');
     const body = createTextElement(
         'div',
         'autopulse-jealousy-body',
-        `${messageText.slice(0, 200)}${messageText.length > 200 ? '...' : ''}`,
+        messageText,
     );
     header.appendChild(avatar);
     header.appendChild(nameElement);
@@ -780,17 +778,10 @@ function showJealousyPopup(name, avatarUrl, message) {
 
     // Close button
     closeButton.addEventListener('click', () => {
+        if (popup.classList.contains('autopulse-jealousy-exit')) return;
         popup.classList.add('autopulse-jealousy-exit');
         setTimeout(() => popup.remove(), 300);
     });
-
-    // Auto-dismiss after 15 seconds
-    setTimeout(() => {
-        if (popup.parentNode) {
-            popup.classList.add('autopulse-jealousy-exit');
-            setTimeout(() => popup.remove(), 300);
-        }
-    }, 15000);
 
     container.appendChild(popup);
 }

@@ -54,6 +54,11 @@ function makeDomElement(tagName = 'div') {
             list.push(listener);
             listeners.set(type, list);
         },
+        click() {
+            for (const listener of listeners.get('click') || []) {
+                listener.call(this, { type: 'click', target: this });
+            }
+        },
         querySelector(selector) {
             return findDomElements(this, selector)[0] || null;
         },
@@ -392,17 +397,12 @@ test('pressure and pending return state are cleared on chat change', () => {
 test('Lite jealousy popup keeps malicious name, avatar URL, and message as literal DOM values', () => {
     const payload = '\"><img src=x onerror=globalThis.__liteXss=1>';
     const avatarPayload = 'x\" onerror=\"globalThis.__liteXss=2';
-    const originalSetTimeout = global.setTimeout;
-    global.setTimeout = () => 1;
-    try {
-        lite.showJealousyPopup(payload, avatarPayload, payload);
-    } finally {
-        global.setTimeout = originalSetTimeout;
-    }
+    lite.showJealousyPopup(payload, avatarPayload, payload);
 
     const container = global.document.getElementById('autopulse_jealousy_container');
     const popup = container.children[0];
     const avatar = popup.querySelector('.autopulse-jealousy-avatar');
+    const closeButton = popup.querySelector('.autopulse-jealousy-close');
     assert.equal(popup.innerHTML, '');
     assert.equal(avatar.getAttribute('src'), avatarPayload);
     assert.equal(avatar.getAttribute('alt'), payload);
@@ -410,6 +410,55 @@ test('Lite jealousy popup keeps malicious name, avatar URL, and message as liter
     assert.equal(popup.querySelector('.autopulse-jealousy-name').textContent, `${payload} 💢`);
     assert.equal(popup.querySelector('.autopulse-jealousy-body').textContent, payload);
     assert.equal(popup.querySelectorAll('img').length, 1);
+    assert.equal(closeButton.tagName, 'BUTTON');
+    assert.equal(closeButton.textContent, '×');
+    assert.equal(closeButton.getAttribute('type'), 'button');
+    assert.equal(closeButton.getAttribute('aria-label'), `关闭 ${payload} 的嫉妒消息`);
+});
+
+test('Lite jealousy popup preserves the complete message body beyond 200 characters', () => {
+    const longMessage = `${'这是一段完整的嫉妒正文。'.repeat(24)}\n结尾标记`;
+    assert.ok(longMessage.length > 200);
+
+    lite.showJealousyPopup('Alice', '/alice.png', longMessage);
+
+    const container = global.document.getElementById('autopulse_jealousy_container');
+    const body = container.children[0].querySelector('.autopulse-jealousy-body');
+    assert.equal(body.textContent, longMessage);
+    assert.equal(body.textContent.endsWith('结尾标记'), true);
+});
+
+test('Lite jealousy popups persist without timers or a three-message cap until explicitly closed', () => {
+    const timers = [];
+    const originalSetTimeout = global.setTimeout;
+    global.setTimeout = (callback, delay) => {
+        timers.push({ callback, delay });
+        return timers.length;
+    };
+    try {
+        for (let index = 1; index <= 4; index++) {
+            lite.showJealousyPopup(`角色${index}`, `/avatar-${index}.png`, `消息${index}`);
+        }
+
+        const container = global.document.getElementById('autopulse_jealousy_container');
+        assert.equal(container.children.length, 4);
+        assert.equal(timers.length, 0, 'creating a popup must not schedule auto-dismiss');
+
+        const popupToClose = container.children[1];
+        const retainedPopup = container.children[0];
+        popupToClose.querySelector('.autopulse-jealousy-close').click();
+
+        assert.equal(container.children.length, 4, 'popup remains during the exit animation');
+        assert.equal(popupToClose.classList.contains('autopulse-jealousy-exit'), true);
+        assert.deepEqual(timers.map(timer => timer.delay), [300]);
+
+        timers[0].callback();
+        assert.equal(container.children.length, 3);
+        assert.equal(popupToClose.parentNode, null);
+        assert.equal(retainedPopup.parentNode, container);
+    } finally {
+        global.setTimeout = originalSetTimeout;
+    }
 });
 
 test('Lite character picker keeps malicious attributes and avatar URL on their intended nodes', () => {

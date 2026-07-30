@@ -443,6 +443,97 @@ test('21. queue ACK removes disk and in-memory copies while reads are non-destru
     assert.deepEqual(Array.from(api.pendingEvents.keys()), ['two']);
 });
 
+test('21a. DELETE queue clears disk and pending memory and is idempotent', async t => {
+    const { router } = await setup(t);
+    api.appendQueueEvent({ id: 'one', type: 'x', data: {}, timestamp: 1 });
+    api.appendQueueEvent({ id: 'two', type: 'x', data: {}, timestamp: 2 });
+    api.saveData({
+        ...api.loadData(),
+        scheduledTaskOutbox: {
+            'scheduled:waiting': {
+                id: 'scheduled:waiting',
+                type: 'scheduled_task_trigger',
+                data: { taskId: 'waiting' },
+                timestamp: 3,
+            },
+        },
+    });
+
+    const cleared = router.invoke('DELETE', '/queue');
+    assert.equal(cleared.statusCode, 200);
+    assert.deepEqual(cleared.body, { success: true, removed: 2, queueSize: 0 });
+    assert.deepEqual(api.loadQueue(), []);
+    assert.equal(api.pendingEvents.size, 0);
+    assert.deepEqual(router.invoke('GET', '/pending').body.events, []);
+    assert.equal(router.invoke('GET', '/status').body.queueSize, 0);
+    assert.deepEqual(api.loadData().scheduledTaskOutbox, {});
+
+    const repeated = router.invoke('DELETE', '/queue');
+    assert.deepEqual(repeated.body, { success: true, removed: 0, queueSize: 0 });
+});
+
+test('21b. failed DELETE queue preserves durable and pending copies for retry', async t => {
+    const { router, paths } = await setup(t);
+    api.appendQueueEvent({ id: 'one', type: 'x', data: {}, timestamp: 1 });
+    api.appendQueueEvent({ id: 'two', type: 'x', data: {}, timestamp: 2 });
+    const renameSync = fs.renameSync;
+    fs.renameSync = (source, destination) => {
+        if (destination === paths.queueFile) {
+            const error = new Error('simulated queue clear failure');
+            error.code = 'EIO';
+            throw error;
+        }
+        return renameSync(source, destination);
+    };
+    t.after(() => { fs.renameSync = renameSync; });
+
+    const failed = router.invoke('DELETE', '/queue');
+    fs.renameSync = renameSync;
+    assert.equal(failed.statusCode, 503);
+    assert.deepEqual(api.loadQueue().map(event => event.id), ['one', 'two']);
+    assert.deepEqual(Array.from(api.pendingEvents.keys()), ['one', 'two']);
+
+    const retried = router.invoke('DELETE', '/queue');
+    assert.deepEqual(retried.body, { success: true, removed: 2, queueSize: 0 });
+});
+
+test('21c. failed scheduled-outbox clear preserves every queued copy for retry', async t => {
+    const { router, paths } = await setup(t);
+    api.appendQueueEvent({ id: 'one', type: 'x', data: {}, timestamp: 1 });
+    api.saveData({
+        ...api.loadData(),
+        scheduledTaskOutbox: {
+            'scheduled:waiting': {
+                id: 'scheduled:waiting',
+                type: 'scheduled_task_trigger',
+                data: { taskId: 'waiting' },
+                timestamp: 2,
+            },
+        },
+    });
+    const renameSync = fs.renameSync;
+    fs.renameSync = (source, destination) => {
+        if (destination === paths.dataFile) {
+            const error = new Error('simulated scheduled outbox clear failure');
+            error.code = 'EIO';
+            throw error;
+        }
+        return renameSync(source, destination);
+    };
+    t.after(() => { fs.renameSync = renameSync; });
+
+    const failed = router.invoke('DELETE', '/queue');
+    fs.renameSync = renameSync;
+    assert.equal(failed.statusCode, 503);
+    assert.deepEqual(api.loadQueue().map(event => event.id), ['one']);
+    assert.deepEqual(Array.from(api.pendingEvents.keys()), ['one']);
+    assert.deepEqual(Object.keys(api.loadData().scheduledTaskOutbox), ['scheduled:waiting']);
+
+    const retried = router.invoke('DELETE', '/queue');
+    assert.deepEqual(retried.body, { success: true, removed: 1, queueSize: 0 });
+    assert.deepEqual(api.loadData().scheduledTaskOutbox, {});
+});
+
 test('22. a full durable queue rejects a new event without dropping old events', async t => {
     await setup(t);
     const queue = Array.from({ length: api.MAX_QUEUE_EVENTS }, (_, index) => ({

@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": "2.3.0",
+  "testedAt": "2026-07-30",
+  "result": "PASS",
+  "automatedTests": {
+    "total": 188,
+    "passed": 188,
+    "failed": 0,
+    "mainClient": 123,
+    "serverPlugin": 46,
+    "liteClient": 19,
+    "command": "npm run verify"
+  },
+  "offlineQueueUserChoice": {
+    "startupBacklogRequiresDecision": true,
+    "ordinaryTimerActions": [
+      "merge_current_into_one",
+      "generate_current_all",
+      "ignore_current_zero_token",
+      "clear_all_zero_token",
+      "decide_later"
+    ],
+    "singleMergeCallsModelOnce": true,
+    "scheduledTasksAreNeverMerged": true,
+    "ignoreCurrentCallsModel": false,
+    "clearAllCallsModel": false
+  },
+  "offlineQueueSafety": {
+    "fullPayloadFingerprintRequired": true,
+    "fullQueueEventIdsMustBeUnique": true,
+    "acknowledgementsAreVerifiedByFreshQueueRead": true,
+    "lostAckResponseCanBeReconciledWithoutRegeneration": true,
+    "savedEventLedgerUsesIdAndPayloadFingerprint": true,
+    "singleToAllRetryCallsModelAgain": false,
+    "liveToSingleRetryCallsModelAgain": false,
+    "aliceBobAliceScopeChangeDiscardsInFlightResult": true,
+    "failedClearAfterEpochInvalidationReopensReview": true,
+    "pendingFailureKeepsGateUncheckedUntilDurableReview": true,
+    "twoWindowAtomicServerClaim": false,
+    "twoWindowAtomicServerClaimStatus": "known limitation"
+  },
+  "jealousyNotification": {
+    "mainRequiresExplicitClose": true,
+    "liteRequiresExplicitClose": true,
+    "autoDismissTimersCreated": 0,
+    "automaticThreeMessageEviction": false,
+    "completeMessageBeyond200CharactersVerified": true
+  },
+  "sillyTavernRuntime": {
+    "version": "1.18.0",
+    "serverPluginApiVersion": 3,
+    "capabilities": [
+      "character_timers_v1",
+      "durable_event_queue_v1",
+      "scheduled_task_outbox_v1",
+      "character_identity_migration_v1",
+      "jealousy_config_migration_v1"
+    ],
+    "frontendFilesHashMatched": 5,
+    "serverPluginHashMatched": true,
+    "seededQueueBefore": 5,
+    "deleteQueueResponse": {
+      "success": true,
+      "removed": 5,
+      "queueSize": 0
+    },
+    "queueAfter": 0,
+    "statusQueueAfter": 0,
+    "result": "PASS"
+  },
+  "browserVisualValidation": {
+    "result": "PASS",
+    "report": "autopulse-2.3.0-browser.json",
+    "desktop": {
+      "viewport": "1366x768",
+      "screenshot": "../screenshots/18-desktop-offline-pending-decision.png",
+      "sha256": "6434c20383e9a58a07df1479a63711d5400421eb37119fca4e65c43cae27c052"
+    },
+    "mobile": {
+      "viewport": "390x844",
+      "screenshot": "../screenshots/19-mobile-offline-pending-decision.png",
+      "sha256": "575d1c2df5ae4d795e9f80cfa241f51d83a2f9037ffdce0177d6cf8b3cb94bba"
+    },
+    "validatedState": {
+      "total": 5,
+      "currentCharacter": 4,
+      "ordinaryTimers": 3,
+      "scheduledTasks": 1,
+      "otherCharacters": 1,
+      "allFiveActionsEnabled": true
+    },
+    "extensionErrors": [],
+    "environmentNote": "SillyTavern emitted an unrelated startup JSON parse error in the clean test instance; AutoPulse loaded and every asserted control and queue state passed."
+  },
+  "sourceSha256": {
+    "index.js": "641fb83e2a372da54d181e31b8c0fafaca59092597334192cd852bb4c7674cbd",
+    "settings.html": "21963f8289df8f1ae08b0cf3cd90a3e89ff08e9b0cf794d7407f824a6075b2b1",
+    "style.css": "42632259a5913577ca5070875a9f7b80652d8380b804c8179d22d2a0ad020840",
+    "manifest.json": "78846ccc79ab45261e835c483711830b7058c66724933302965ec0a4ab9eba94",
+    "poll-worker.js": "c63e3ccce2b37b11272a63433c83ed29ab4c7eca21439f97d904e11340f32dd6",
+    "server-plugin/index.js": "bfac9f01b561f38b84bc2fccc89306cbddaf0ec0badfd11e081b5ce134fb5d9f",
+    "ST-AutoPulse-Lite/index.js": "0be5f957a9d6197d29bb56498bba84dd970d7456e91121d6191c05632f8cf7cb",
+    "ST-AutoPulse-Lite/style.css": "73510a309056a23a23cfd747c39b30f21cf6b334adc08d0255a34cae1164943b",
+    "ST-AutoPulse-Lite/manifest.json": "477aedead23b813b9672eed4caa28f6bf1fbaf43195d80a5da940af7845eb526"
+  },
+  "testSha256": {
+    "tests/client.test.cjs": "a5dafe2ad8a6624b71f85b2c96644a5b26fc00925975c448c999e2bcccccfb42",
+    "tests/server-plugin.test.cjs": "f98e578b248bf6cd01409efb9f9e178a0e9ea89e50dd2eb84aee5b951cb5df5d",
+    "tests/lite-client.test.cjs": "af38e2f4b09cd1c57d30a343b4c1e4e72575200ef70526836d1456678978942a"
+  },
+  "secretsIncluded": false
+}

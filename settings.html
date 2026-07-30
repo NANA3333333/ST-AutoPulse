@@ -6,32 +6,124 @@
         </div>
         <div class="inline-drawer-content">
 
-            <!-- Connection Status -->
-            <div id="autopulse_connection_status" class="autopulse-status">
-                <span class="autopulse-status-dot" id="autopulse_status_dot"></span>
-                <span id="autopulse_status_text">未连接 / Not Connected</span>
-            </div>
+            <section id="autopulse_server_overview" class="autopulse-server-overview">
+                <!-- Connection Status -->
+                <div id="autopulse_connection_status" class="autopulse-status">
+                    <span class="autopulse-status-dot" id="autopulse_status_dot"></span>
+                    <span id="autopulse_status_text">未连接 / Not Connected</span>
+                </div>
+
+                <div id="autopulse_queue_manager" class="autopulse-queue-manager" style="display:none;">
+                    <div class="autopulse-queue-heading">
+                        <span>
+                            <span class="fa-solid fa-inbox" aria-hidden="true"></span>
+                            离线待处理触发 / Offline pending triggers
+                        </span>
+                        <span id="autopulse_queue_count" class="autopulse-queue-badge is-empty">0</span>
+                    </div>
+                    <small id="autopulse_queue_status">正在检查待处理触发……</small>
+                    <button type="button" id="autopulse_queue_manage" class="menu_button">
+                        查看并决定如何处理
+                    </button>
+                </div>
+            </section>
 
             <section id="autopulse_onboarding" class="autopulse-onboarding" aria-labelledby="autopulse_onboarding_title">
                 <div class="autopulse-onboarding-title">
                     <span class="fa-solid fa-compass" aria-hidden="true"></span>
-                    <b id="autopulse_onboarding_title">第一次使用？3 步完成角色独立计时</b>
+                    <b id="autopulse_onboarding_title">第一次使用？8 步指引覆盖扩展入口与角色设置</b>
                 </div>
                 <ol class="autopulse-onboarding-steps">
-                    <li><span>1</span><div><b>打开角色私聊</b><small>群聊不会绑定私人角色计时器。</small></div></li>
-                    <li><span>2</span><div><b>设置这个角色</b><small>开启开关，调整间隔与角色专属提示词。</small></div></li>
-                    <li><span>3</span><div><b>确认连接状态</b><small>绿色可多角色后台运行；黄色只运行当前打开的私聊。</small></div></li>
+                    <li><span>1</span><div><b>先检查连接与待处理触发</b><small>有积压时会暂停生成，由你选择合并、逐条生成、忽略或清空，避免意外消耗 Token。</small></div></li>
+                    <li><span>2</span><div><b>开启并设置间隔</b><small>开关、间隔和提示词只保存给上方显示的这个角色。</small></div></li>
+                    <li><span>3</span><div><b>立即触发验证</b><small>先试发一条确认连接与人设，再切换第二个角色单独配置。</small></div></li>
                 </ol>
+                <small class="autopulse-onboarding-path">以后重新打开：SillyTavern 主页面 → Extensions / 扩展设置 → ST-AutoPulse。</small>
                 <div class="autopulse-onboarding-actions">
                     <button type="button" id="autopulse_start_tour" class="menu_button">
                         <span class="fa-solid fa-route" aria-hidden="true"></span>
-                        开始逐步指引
+                        开始/重播 8 步指引
                     </button>
                     <button type="button" id="autopulse_onboarding_done" class="menu_button">
                         稍后再看
                     </button>
                 </div>
             </section>
+
+            <div id="autopulse_queue_modal" class="autopulse-modal-overlay autopulse-queue-modal" style="display:none;"
+                role="dialog" aria-modal="true" aria-labelledby="autopulse_queue_modal_title"
+                aria-describedby="autopulse_queue_modal_description">
+                <div class="autopulse-modal">
+                    <div class="autopulse-modal-header">
+                        <span id="autopulse_queue_modal_title">离线待处理触发需要你确认</span>
+                        <button type="button" id="autopulse_queue_modal_close"
+                            class="autopulse-modal-close fa-solid fa-xmark" aria-label="稍后处理待处理触发"
+                            title="稍后处理"></button>
+                    </div>
+                    <div class="autopulse-modal-body">
+                        <p id="autopulse_queue_modal_description">
+                            插件已暂停这些待处理触发。在你明确选择前，它们不会调用模型或生成消息。请先确认当前角色的普通自动联系与定时任务数量，再选择处理方式。
+                        </p>
+                        <div class="autopulse-queue-summary">
+                            <b>所有角色共 <span id="autopulse_queue_modal_total">0</span> 条</b>
+                            <span id="autopulse_queue_modal_current" class="autopulse-queue-current-label">当前未打开角色私聊</span>
+                            <div class="autopulse-queue-current-breakdown" aria-label="当前角色待处理触发分类">
+                                <span class="autopulse-queue-count-card">
+                                    <small>普通自动联系</small>
+                                    <strong><span id="autopulse_queue_modal_current_timer">0</span> 条</strong>
+                                </span>
+                                <span class="autopulse-queue-count-card">
+                                    <small>定时任务</small>
+                                    <strong><span id="autopulse_queue_modal_current_tasks">0</span> 条</strong>
+                                </span>
+                            </div>
+                            <span id="autopulse_queue_modal_other">其他角色：0 条</span>
+                        </div>
+                        <div class="autopulse-queue-decision-note">
+                            <span class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></span>
+                            <span>
+                                <b>推荐：把普通自动联系合成一次自然回归</b>
+                                <small>只处理当前角色的普通自动联系（timer）；定时任务会继续保留，等待你单独决定。</small>
+                            </span>
+                        </div>
+                        <small class="autopulse-hint">
+                            “忽略当前角色”与“清空全部”都不会调用模型，但会删除对应的待处理触发且不可恢复；它们不会删除已经写入聊天记录的消息，也不会关闭自动消息计时器或定时任务。只要功能仍开启，以后仍可能出现新的待处理触发。若生成或保存失败，未完成的触发会保留并暂停；再次生成可能再次调用模型。
+                        </small>
+                    </div>
+                    <div class="autopulse-modal-footer autopulse-queue-actions">
+                        <button type="button" id="autopulse_queue_merge_current"
+                            class="menu_button autopulse-queue-action autopulse-queue-primary autopulse-queue-role-action"
+                            disabled>
+                            <span class="autopulse-queue-action-title">
+                                <span class="autopulse-recommended-badge">推荐</span>
+                                <span id="autopulse_queue_merge_current_label">合并为 1 条回归消息（1 次模型调用）</span>
+                            </span>
+                            <small>仅合并当前角色的普通自动联系；定时任务保留</small>
+                        </button>
+                        <button type="button" id="autopulse_queue_process_current"
+                            class="menu_button autopulse-queue-action autopulse-queue-role-action" disabled>
+                            <span id="autopulse_queue_process_current_label"
+                                class="autopulse-queue-action-title">生成当前角色全部 N 条（可能 N 次调用）</span>
+                            <small>普通自动联系与定时任务逐条处理</small>
+                        </button>
+                        <button type="button" id="autopulse_queue_ignore_current"
+                            class="menu_button autopulse-queue-action autopulse-queue-role-action" disabled>
+                            <span id="autopulse_queue_ignore_current_label"
+                                class="autopulse-queue-action-title">忽略当前角色 N 条（0 Token）</span>
+                            <small>删除当前角色全部待处理触发</small>
+                        </button>
+                        <button type="button" id="autopulse_queue_clear_all"
+                            class="menu_button autopulse-queue-action autopulse-danger-button">
+                            <span class="autopulse-queue-action-title">清空全部，不生成</span>
+                            <small>所有角色与尚待入队 outbox · 0 Token</small>
+                        </button>
+                        <button type="button" id="autopulse_queue_later" class="menu_button autopulse-queue-action">
+                            <span class="autopulse-queue-action-title">稍后处理</span>
+                            <small>保留并继续暂停</small>
+                        </button>
+                    </div>
+                </div>
+            </div>
 
             <section class="autopulse-character-scope" aria-live="polite">
                 <div class="autopulse-character-scope-heading">
@@ -144,7 +236,7 @@
                     <span id="autopulse_jealousy_context_depth_display" class="autopulse-value-display">10</span>
                 </label>
                 <input type="range" id="autopulse_jealousy_context_depth" min="0" max="50" value="10" />
-                <small class="autopulse-hint">（读取原角色最近X条对话作为上下文 / Recent messages as context）</small>
+                <small class="autopulse-hint">（读取原角色最近 X 条私聊；设为 0 时不发送私聊上下文 / Recent private messages; 0 sends no private-chat context）</small>
             </div>
 
             <div class="autopulse-row">
@@ -186,7 +278,7 @@
                     <input type="checkbox" id="autopulse_jealousy_jailbreak" />
                     <span>启用破限预设 / Enable Jailbreak Preset 🔓</span>
                 </label>
-                <small class="autopulse-hint">（绕过内容审查，确保嫉妒消息不被拒绝 / Bypass content filters for jealousy messages）</small>
+                <small class="autopulse-hint">（附加角色扮演提示词；仍受模型与服务商规则约束 / Adds roleplay instructions; provider rules still apply）</small>
             </div>
 
             <div class="autopulse-row">
@@ -226,10 +318,12 @@
             </div>
 
             <div class="autopulse-row autopulse-test-buttons">
-                <div id="autopulse_test_jealousy" class="menu_button menu_button_icon" title="立即触发当前角色的嫉妒消息">
+                <div id="autopulse_test_jealousy" class="menu_button menu_button_icon"
+                    title="优先测试已选列表中的第一个角色；会真实调用一次模型并可能计费">
                     <span class="fa-solid fa-fire"></span>
                     <span>测试嫉妒弹窗 / Test Jealousy</span>
                 </div>
+                <small class="autopulse-hint">会真实调用一次模型并可能计费；已选择角色时优先测试列表中的第一个，否则测试当前私聊角色。</small>
             </div>
 
             <!-- Jealousy API Config Modal -->
@@ -241,6 +335,12 @@
                     </div>
                     <div class="autopulse-modal-body">
                         <input type="hidden" id="autopulse_modal_char_id" />
+                        <p class="autopulse-hint">
+                            隐私提示：嫉妒请求会把该角色的名称、描述、性格、场景、你选择深度内的最近私聊和嫉妒提示词发送给此 Endpoint。只使用你信任的服务商；远程地址请使用 HTTPS（本机 localhost 除外）。
+                        </p>
+                        <p class="autopulse-hint">
+                            Endpoint、模型参数和 API Key 会保存为 Server Plugin 目录中的本地明文 JSON，并非加密保险库；请限制插件目录及备份的读取权限。点击“测试嫉妒弹窗”会真实调用一次模型并可能计费。
+                        </p>
                         <div class="autopulse-row">
                             <label>API Endpoint</label>
                             <input type="text" id="autopulse_modal_api_endpoint" class="text_pole"

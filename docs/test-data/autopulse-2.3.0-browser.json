@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": "2.3.0",
+  "testedAt": "2026-07-30T01:58:02.120Z",
+  "sillyTavernVersion": "1.18.0",
+  "seededQueue": {
+    "total": 5,
+    "currentCharacter": 4,
+    "ordinaryTimers": 3,
+    "scheduledTasks": 1,
+    "otherCharacters": 1
+  },
+  "desktop": {
+    "viewport": "1366x768",
+    "screenshot": "18-desktop-offline-pending-decision.png",
+    "state": {
+      "total": "5",
+      "current": "Seraphina：4 条",
+      "ordinaryTimers": "3",
+      "scheduledTasks": "1",
+      "other": "其他角色：1 条",
+      "mergeLabel": "把 Seraphina 的 3 次普通联系合并为 1 条",
+      "generateAllLabel": "生成 Seraphina 的全部 4 条（可能 4 次调用）",
+      "ignoreLabel": "忽略 Seraphina 的 4 条（0 Token）",
+      "mergeDisabled": false,
+      "generateAllDisabled": false,
+      "ignoreDisabled": false,
+      "clearDisabled": false,
+      "laterDisabled": false
+    },
+    "pageErrors": [
+      "Uncaught (in promise) SyntaxError: Unexpected token 'I', \"Internal S\"... is not valid JSON"
+    ],
+    "dismissedNativePopups": []
+  },
+  "mobile": {
+    "viewport": "390x844",
+    "screenshot": "19-mobile-offline-pending-decision.png",
+    "state": {
+      "total": "5",
+      "current": "Seraphina：4 条",
+      "ordinaryTimers": "3",
+      "scheduledTasks": "1",
+      "other": "其他角色：1 条",
+      "mergeLabel": "把 Seraphina 的 3 次普通联系合并为 1 条",
+      "generateAllLabel": "生成 Seraphina 的全部 4 条（可能 4 次调用）",
+      "ignoreLabel": "忽略 Seraphina 的 4 条（0 Token）",
+      "mergeDisabled": false,
+      "generateAllDisabled": false,
+      "ignoreDisabled": false,
+      "clearDisabled": false,
+      "laterDisabled": false
+    },
+    "pageErrors": [
+      "Uncaught (in promise) SyntaxError: Unexpected token 'I', \"Internal S\"... is not valid JSON"
+    ],
+    "dismissedNativePopups": []
+  },
+  "result": "PASS",
+  "secretsIncluded": false
+}

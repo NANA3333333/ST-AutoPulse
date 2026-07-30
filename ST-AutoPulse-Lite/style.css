@@ -191,8 +191,10 @@
     display: flex;
     flex-direction: column-reverse;
     gap: 10px;
-    pointer-events: none;
     max-height: 80vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
 }
 
 .autopulse-jealousy-popup {
@@ -240,15 +242,33 @@
 
 .autopulse-jealousy-close {
     cursor: pointer;
-    padding: 4px;
+    display: inline-grid;
+    place-items: center;
+    min-width: 32px;
+    min-height: 32px;
+    margin: -4px -4px -4px 0;
+    padding: 0;
+    border: 0;
     border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 1.35rem;
+    line-height: 1;
     opacity: 0.6;
-    transition: opacity 0.2s ease;
+    transition: opacity 0.2s ease, background-color 0.2s ease;
     flex-shrink: 0;
 }
 
-.autopulse-jealousy-close:hover {
+.autopulse-jealousy-close:hover,
+.autopulse-jealousy-close:focus-visible {
     opacity: 1;
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.autopulse-jealousy-close:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.85);
+    outline-offset: 2px;
 }
 
 .autopulse-jealousy-body {

@@ -101,8 +101,8 @@ Old scheduled tasks and queued events that contain only a numeric
 `characterId`, with no stable `characterKey`, are unsafe after character-list
 reordering. They are quarantined or removed rather than assigned by guesswork.
 After upgrading, recreate any missing or disabled legacy scheduled task from
-the correct private character chat. Numeric-only queued messages that are
-cleaned will not be replayed.
+the correct private character chat. Numeric-only queued trigger records that
+are cleaned will not be replayed.
 
 ## Relevant endpoints
 
@@ -115,9 +115,12 @@ cleaned will not be replayed.
 - `DELETE /timers/:id` — durably delete a timer.
 - `POST /character-identities/migrate` — retry-safe exact-key migration for
   queued and scheduled character references.
-- `GET /queue` — read the durable offline event queue.
+- `GET /queue` — read the durable offline trigger queue. These records describe
+  timer/task work that has not yet generated a chat message. The client must
+  obtain an explicit user choice before generating, ignoring, or clearing it.
 - `POST /queue/ack` — remove events only after the client has verified its chat
-  save; body: `{ "eventIds": ["…"] }`.
+  save, or after the user explicitly chooses a zero-token ignore action; body:
+  `{ "eventIds": ["…"] }`.
 - `GET /pending` — non-destructive in-memory polling view.
 - `GET /tasks`, `POST /tasks`, `DELETE /tasks/:id` — manage scheduled tasks.
   New task IDs may contain only ASCII letters, digits, `_`, and `-`; if omitted,
@@ -138,7 +141,9 @@ Scheduled-task events use a durable, idempotent outbox.
 ## Files and recovery
 
 - `data.json` — timers, scheduled tasks, and the scheduled-task outbox.
-- `queue.json` — generated events awaiting client acknowledgement.
+- `queue.json` — timer/task trigger records awaiting an explicit client
+  decision and acknowledgement. Ordinary timer triggers may be aggregated by
+  the client into one model call; scheduled-task triggers remain separate.
 - `jealousy-configs/` — hashed, bounded per-character filenames.
 
 JSON updates use a temporary file and atomic rename. Malformed JSON is preserved

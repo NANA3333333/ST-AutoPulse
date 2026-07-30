@@ -10,6 +10,7 @@ const API_BASE = `/api/plugins/${PLUGIN_ID}`;
 const CLIENT_API_VERSION = 3;
 const CHARACTER_TIMER_CAPABILITY = 'character_timers_v1';
 const CHARACTER_TIMER_MIGRATION_VERSION = 1;
+const PLUGIN_REQUEST_TIMEOUT_MS = 20000;
 
 // ─── Default Settings ────────────────────────────────────────────────
 
@@ -106,6 +107,19 @@ let extensionInitialized = false;
 let startupListenerRegistered = false;
 let extensionInitializer = () => initExtension();
 let renameMigrationPromise = null;
+let offlineQueueReviewState = 'unchecked';
+let offlineQueueSnapshot = [];
+let offlineQueueReviewPromise = null;
+let offlineQueueProcessingPromise = null;
+let offlineQueueProcessingAction = null;
+let offlineQueueModalVisible = false;
+let pollForEventsPromise = null;
+let offlineQueueReviewEpoch = 0;
+let offlineQueueReviewedEpoch = -1;
+let offlineQueueLastPollTickAt = 0;
+let offlineQueueLiveConsumptionActive = false;
+let offlineQueueResumeListenersRegistered = false;
+const OFFLINE_QUEUE_STALE_AFTER_MS = Math.max(15000, POLL_INTERVAL_MS * 3);
 
 // Pressure system state
 let pressureLevel = 0;
@@ -673,43 +687,72 @@ function updateCurrentRoleUI(ctx = SillyTavern.getContext()) {
     if (!descriptor || !config.enabled) {
         stopCountdown();
     }
+    if (offlineQueueSnapshot.length > 0 || offlineQueueReviewState === 'review') {
+        updateOfflineQueueUI(offlineQueueSnapshot);
+    }
     return { descriptor, config };
 }
 
+const GUIDED_TOUR_ACTIONS = Object.freeze({
+    OPEN_EXTENSIONS: 'open-extensions',
+    OPEN_AUTOPULSE: 'open-autopulse',
+});
+
 const GUIDED_TOUR_STEPS = Object.freeze([
     {
-        selector: '#autopulse_connection_status',
-        title: '1. 先看连接状态',
-        body: '绿色表示服务端模式：多个角色可以各自后台计时。黄色表示前端模式：只为当前打开的私聊计时。',
+        selector: '#extensions-settings-button > .drawer-toggle',
+        fallbackSelectors: ['#extensions-settings-button > .drawer-toggle > .drawer-icon'],
+        action: GUIDED_TOUR_ACTIONS.OPEN_EXTENSIONS,
+        title: '1. 打开扩展设置',
+        body: '你现在仍在 SillyTavern 聊天主页面。请点击顶部的方块图标“Extensions / 扩展”。AutoPulse 的设置不在聊天输入区；点击高亮按钮后，引导会自动继续。',
+        waitingText: '请点击高亮入口',
+        missingBody: '没有找到 SillyTavern 的扩展入口。请手动打开 Extensions（扩展）面板，再继续下一步。',
+    },
+    {
+        selector: '#autopulse_settings > .inline-drawer > .inline-drawer-toggle',
+        fallbackSelectors: ['#autopulse_settings .inline-drawer-toggle'],
+        action: GUIDED_TOUR_ACTIONS.OPEN_AUTOPULSE,
+        title: '2. 展开 ST-AutoPulse',
+        body: '扩展设置已经打开。找到“ST-AutoPulse”标题栏并点击展开；点击高亮区域后，引导会继续介绍里面的按钮。',
+        waitingText: '请点击高亮标题',
+        missingBody: '没有找到 ST-AutoPulse 设置卡。请确认扩展已启用并刷新页面；如果已经看到标题栏，请手动展开后继续。',
+    },
+    {
+        selector: '#autopulse_server_overview',
+        title: '3. 检查连接与离线待处理触发',
+        body: '绿色是服务端模式，黄色是前端模式。服务端若发现离线积压，会先暂停自动生成；你可以合并生成一条、逐条生成、零 Token 忽略当前角色，或零 Token 清空全部。',
     },
     {
         selector: '.autopulse-character-scope',
-        title: '2. 确认当前角色',
+        title: '4. 确认当前角色',
         body: '这里会显示你正在设置的角色。每张角色卡都有独立开关、间隔和提示词，互不覆盖。',
     },
     {
         selector: '#autopulse_enabled',
-        title: '3. 为这个角色开启',
+        title: '5. 为这个角色开启',
         body: '打开后只启用当前角色。切换到另一个角色时，它默认仍是关闭的。',
     },
     {
         selector: '#autopulse_interval_range',
-        title: '4. 设置联系间隔',
+        title: '6. 设置联系间隔',
         body: '拖动滑块，或在右侧输入 1–180 分钟。每个角色可以设置不同的联系频率。',
     },
     {
         selector: '#autopulse_prompt',
-        title: '5. 写角色专属提示词',
+        title: '7. 写角色专属提示词',
         body: '留空会使用默认主动联系提示；也可以写这个角色为什么、以什么语气主动找你。',
     },
     {
         selector: '#autopulse_trigger_now',
-        title: '6. 先实际试一句',
+        title: '8. 先实际试一句',
         body: '点击“立即触发”检查模型连接与角色语气。测试消息会写入当前私聊。',
     },
 ]);
 
 let guidedTourState = null;
+let guidedTourRunId = 0;
+let automaticGuidedTourDelayTimer = null;
+let automaticGuidedTourPollTimer = null;
 
 function computeCoachmarkPosition(targetRect, popoverSize, viewport) {
     const margin = 12;
@@ -756,18 +799,45 @@ function computeCoachmarkPosition(targetRect, popoverSize, viewport) {
 }
 
 function findVisibleTourTarget(selector, root = document) {
-    const target = root?.querySelector?.(selector);
-    if (!target) return null;
-    const style = globalThis.getComputedStyle?.(target);
-    if (style?.display === 'none' || style?.visibility === 'hidden') return null;
-    const rect = target.getBoundingClientRect?.();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
-    return target;
+    const selectors = Array.isArray(selector) ? selector : [selector];
+    for (const candidate of selectors) {
+        const target = root?.querySelector?.(candidate);
+        if (!target) continue;
+        const style = globalThis.getComputedStyle?.(target);
+        if (style?.display === 'none' || style?.visibility === 'hidden') continue;
+        const rect = target.getBoundingClientRect?.();
+        if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+        return target;
+    }
+    return null;
+}
+
+function findGuidedTourStepTarget(step, root = document) {
+    if (!step) return null;
+    return findVisibleTourTarget([step.selector, ...(step.fallbackSelectors || [])], root);
 }
 
 function removeGuidedTourTarget() {
+    if (guidedTourState?.target && guidedTourState.targetActionHandler) {
+        guidedTourState.target.removeEventListener?.('click', guidedTourState.targetActionHandler);
+    }
+    if (guidedTourState?.target && guidedTourState.targetActionKeyHandler) {
+        guidedTourState.target.removeEventListener?.('keydown', guidedTourState.targetActionKeyHandler);
+    }
+    if (guidedTourState?.target) {
+        if (guidedTourState.targetPreviousTabindex === null) {
+            guidedTourState.target.removeAttribute?.('tabindex');
+        } else if (guidedTourState.targetPreviousTabindex !== undefined) {
+            guidedTourState.target.setAttribute?.('tabindex', guidedTourState.targetPreviousTabindex);
+        }
+    }
     guidedTourState?.target?.classList?.remove('autopulse-tour-target');
+    guidedTourState?.target?.classList?.remove('autopulse-tour-action-target');
+    if (guidedTourState?.pointer) guidedTourState.pointer.hidden = true;
     if (guidedTourState) guidedTourState.target = null;
+    if (guidedTourState) guidedTourState.targetActionHandler = null;
+    if (guidedTourState) guidedTourState.targetActionKeyHandler = null;
+    if (guidedTourState) guidedTourState.targetPreviousTabindex = undefined;
 }
 
 function positionGuidedTour() {
@@ -783,6 +853,105 @@ function positionGuidedTour() {
     popover.style.left = `${position.left}px`;
     popover.style.top = `${position.top}px`;
     popover.dataset.placement = position.placement;
+
+    const pointer = guidedTourState.pointer;
+    if (!pointer) return;
+    if (!targetRect) {
+        pointer.hidden = true;
+        return;
+    }
+    pointer.hidden = false;
+    const viewportWidth = Math.max(1, Number(window.innerWidth) || 1);
+    const centerX = targetRect.left + targetRect.width / 2;
+    const centerY = targetRect.top + targetRect.height / 2;
+    if (targetRect.width > viewportWidth * 0.55) {
+        pointer.style.left = `${Math.max(12, Math.min(viewportWidth - 44, centerX - 16))}px`;
+        pointer.style.top = `${Math.max(8, targetRect.top - 38)}px`;
+        pointer.style.transform = 'rotate(90deg)';
+    } else if (centerX < viewportWidth / 2) {
+        pointer.style.left = `${Math.min(viewportWidth - 44, targetRect.right + 8)}px`;
+        pointer.style.top = `${Math.max(8, centerY - 16)}px`;
+        pointer.style.transform = 'rotate(180deg)';
+    } else {
+        pointer.style.left = `${Math.max(8, targetRect.left - 40)}px`;
+        pointer.style.top = `${Math.max(8, centerY - 16)}px`;
+        pointer.style.transform = 'rotate(0deg)';
+    }
+}
+
+function isDrawerContentVisible(content) {
+    if (!content || content.hidden || content.classList?.contains?.('closedDrawer')) return false;
+    const style = globalThis.getComputedStyle?.(content);
+    return style?.display !== 'none' && style?.visibility !== 'hidden';
+}
+
+function isDrawerContentAnimating(content) {
+    if (!content || typeof globalThis.$ !== 'function') return false;
+    try {
+        return globalThis.$(content)?.is?.(':animated') === true;
+    } catch {
+        return false;
+    }
+}
+
+function isExtensionsSettingsOpen(root = document) {
+    return isDrawerContentVisible(root?.querySelector?.('#rm_extensions_block'));
+}
+
+function getAutoPulseDrawerContent(root = document) {
+    return root?.querySelector?.('#autopulse_settings > .inline-drawer > .inline-drawer-content')
+        || root?.querySelector?.('#autopulse_settings .inline-drawer-content')
+        || null;
+}
+
+function isAutoPulseSettingsOpen(root = document) {
+    return isExtensionsSettingsOpen(root) && isDrawerContentVisible(getAutoPulseDrawerContent(root));
+}
+
+function isGuidedTourActionComplete(action, root = document) {
+    if (action === GUIDED_TOUR_ACTIONS.OPEN_EXTENSIONS) return isExtensionsSettingsOpen(root);
+    if (action === GUIDED_TOUR_ACTIONS.OPEN_AUTOPULSE) return isAutoPulseSettingsOpen(root);
+    return true;
+}
+
+function isGuidedTourActionReadyToAdvance(index, root = document) {
+    const step = GUIDED_TOUR_STEPS[index];
+    if (!step?.action || !isGuidedTourActionComplete(step.action, root)) return false;
+    if (step.action === GUIDED_TOUR_ACTIONS.OPEN_AUTOPULSE
+        && isDrawerContentAnimating(getAutoPulseDrawerContent(root))) {
+        return false;
+    }
+    const nextStep = GUIDED_TOUR_STEPS[index + 1];
+    return !nextStep || Boolean(findGuidedTourStepTarget(nextStep, root));
+}
+
+function prepareGuidedTourStepSurface(index, root = document) {
+    if (index <= 0) return;
+    if (index === 1) {
+        if (isExtensionsSettingsOpen(root)) {
+            root?.querySelector?.('#autopulse_settings')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }
+        return;
+    }
+    // The user has already opened both drawers in steps 1–2. From this point
+    // onward keep the controls visible if a theme or accidental click closes
+    // one of the drawers while the guide is running.
+    ensureGuidedTourSurfaceVisible(root);
+}
+
+function waitForGuidedTourAction(index, attemptsRemaining = 12, runId = guidedTourState?.runId) {
+    if (!guidedTourState || guidedTourState.runId !== runId || guidedTourState.index !== index) return;
+    if (isGuidedTourActionReadyToAdvance(index)) {
+        renderGuidedTourStep(index + 1);
+        return;
+    }
+    if (attemptsRemaining <= 0) {
+        guidedTourState.body.textContent = '设置面板已经响应，但下一个目标仍未显示。请确认抽屉已完全展开，然后点“重试定位”。';
+        guidedTourState.next.disabled = false;
+        guidedTourState.next.textContent = '重试定位';
+        return;
+    }
+    setTimeout(() => waitForGuidedTourAction(index, attemptsRemaining - 1, runId), 80);
 }
 
 function renderGuidedTourStep(index) {
@@ -791,21 +960,69 @@ function renderGuidedTourStep(index) {
     guidedTourState.index = boundedIndex;
     removeGuidedTourTarget();
     const step = GUIDED_TOUR_STEPS[boundedIndex];
-    const target = findVisibleTourTarget(step.selector);
+    prepareGuidedTourStepSurface(boundedIndex);
+    const actionComplete = isGuidedTourActionComplete(step.action);
+    const actionReady = step.action && isGuidedTourActionReadyToAdvance(boundedIndex);
+    if (actionReady && boundedIndex < GUIDED_TOUR_STEPS.length - 1) {
+        renderGuidedTourStep(boundedIndex + 1);
+        return;
+    }
+    const target = step.action && actionComplete ? null : findGuidedTourStepTarget(step);
     guidedTourState.target = target;
     target?.classList.add('autopulse-tour-target');
-    target?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'smooth' });
+    const narrowViewport = (Number(window.innerWidth) || 1024) <= 600;
+    target?.scrollIntoView?.({ block: narrowViewport ? 'start' : 'center', inline: 'center', behavior: 'smooth' });
+
+    const waitingForTargetAction = Boolean(step.action && target && !actionComplete);
+    const waitingForAnimation = Boolean(step.action && actionComplete && !actionReady);
+    if (waitingForTargetAction) {
+        // Both SillyTavern drawers animate. Wait for the animation to settle,
+        // then also require the next spotlight target to have a real box.
+        const runId = guidedTourState.runId;
+        guidedTourState.targetActionHandler = () => {
+            setTimeout(() => waitForGuidedTourAction(boundedIndex, 12, runId), 460);
+        };
+        guidedTourState.targetActionKeyHandler = event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            target.click?.();
+        };
+        guidedTourState.targetPreviousTabindex = target.getAttribute?.('tabindex') ?? null;
+        if (guidedTourState.targetPreviousTabindex === null) target.setAttribute?.('tabindex', '0');
+        target.addEventListener?.('click', guidedTourState.targetActionHandler);
+        target.addEventListener?.('keydown', guidedTourState.targetActionKeyHandler);
+        target.classList.add('autopulse-tour-action-target');
+    }
+    if (waitingForAnimation) {
+        setTimeout(() => waitForGuidedTourAction(boundedIndex, 12, guidedTourState.runId), 80);
+    }
 
     guidedTourState.title.textContent = step.title;
-    guidedTourState.body.textContent = target ? step.body : (step.missingBody || `${step.body} 当前界面没有显示这个控件，你仍可继续阅读指引。`);
+    const baseBody = target ? step.body : (step.missingBody || `${step.body} 当前界面没有显示这个控件，你仍可继续阅读指引。`);
+    guidedTourState.body.textContent = waitingForAnimation
+        ? '正在等待 SillyTavern 完成设置面板动画，请稍候……'
+        : baseBody;
     guidedTourState.counter.textContent = `${boundedIndex + 1} / ${GUIDED_TOUR_STEPS.length}`;
     guidedTourState.previous.disabled = boundedIndex === 0;
-    guidedTourState.next.textContent = boundedIndex === GUIDED_TOUR_STEPS.length - 1 ? '完成' : '下一步';
+    guidedTourState.next.disabled = waitingForTargetAction || waitingForAnimation;
+    guidedTourState.next.textContent = waitingForTargetAction
+        ? step.waitingText
+        : waitingForAnimation
+            ? '正在打开…'
+            : step.action && !actionComplete && !target
+                ? '我已手动打开'
+        : boundedIndex === GUIDED_TOUR_STEPS.length - 1 ? '完成' : '下一步';
     guidedTourState.popover.classList.toggle('is-detached', !target);
-    requestAnimationFrame(() => positionGuidedTour());
+    requestAnimationFrame(() => {
+        positionGuidedTour();
+        if (!guidedTourState || guidedTourState.index !== boundedIndex) return;
+        if (waitingForTargetAction) target.focus?.();
+        else if (!guidedTourState.next.disabled) guidedTourState.next.focus?.();
+    });
 }
 
 function stopGuidedTour(markCompleted = false) {
+    guidedTourRunId++;
     document.documentElement?.classList?.remove('autopulse-tour-active');
     if (!guidedTourState) return;
     removeGuidedTourTarget();
@@ -828,15 +1045,39 @@ function handleGuidedTourKeydown(event) {
     if (!guidedTourState) return;
     if (event.key === 'Escape') {
         event.preventDefault();
-        stopGuidedTour(true);
+        stopGuidedTour(false);
     } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
         renderGuidedTourStep(guidedTourState.index - 1);
     } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        if (guidedTourState.index === GUIDED_TOUR_STEPS.length - 1) stopGuidedTour(true);
-        else renderGuidedTourStep(guidedTourState.index + 1);
+        advanceGuidedTour();
     }
+}
+
+function advanceGuidedTour() {
+    if (!guidedTourState) return false;
+    const step = GUIDED_TOUR_STEPS[guidedTourState.index];
+    if (step?.action && !isGuidedTourActionReadyToAdvance(guidedTourState.index)) {
+        guidedTourState.target?.scrollIntoView?.({
+            block: (Number(window.innerWidth) || 1024) <= 600 ? 'start' : 'center',
+            inline: 'center',
+            behavior: 'smooth',
+        });
+        if (isGuidedTourActionComplete(step.action)) {
+            guidedTourState.body.textContent = '正在等待 SillyTavern 完成设置面板动画，请稍候……';
+            guidedTourState.next.disabled = true;
+            guidedTourState.next.textContent = '正在打开…';
+            waitForGuidedTourAction(guidedTourState.index, 12, guidedTourState.runId);
+        }
+        return false;
+    }
+    if (guidedTourState.index === GUIDED_TOUR_STEPS.length - 1) {
+        stopGuidedTour(true);
+    } else {
+        renderGuidedTourStep(guidedTourState.index + 1);
+    }
+    return true;
 }
 
 function ensureGuidedTourSurfaceVisible(root = document) {
@@ -851,8 +1092,7 @@ function ensureGuidedTourSurfaceVisible(root = document) {
             || extensionsStyle?.display === 'none'
             || extensionsStyle?.visibility === 'hidden'));
     if (extensionsClosed) {
-        const extensionsToggle = root?.querySelector?.('#extensions-settings-button > .drawer-toggle')
-            || root?.querySelector?.('#extensions-settings-button');
+        const extensionsToggle = root?.querySelector?.('#extensions-settings-button > .drawer-toggle');
         extensionsToggle?.click?.();
     }
 
@@ -888,20 +1128,97 @@ function ensureGuidedTourSurfaceVisible(root = document) {
     return true;
 }
 
+function hasVisibleNativeBlockingPopup(root = document) {
+    const queriedDialogs = root?.querySelectorAll?.('dialog[open]');
+    const candidates = queriedDialogs
+        ? [...queriedDialogs]
+        : [root?.querySelector?.('dialog[open]')];
+    candidates.push(root?.querySelector?.('#shadow_popup'));
+    candidates.push(root?.querySelector?.('#autopulse_queue_modal'));
+    return candidates.some(candidate => {
+        if (!candidate || candidate.hidden) return false;
+        const style = globalThis.getComputedStyle?.(candidate);
+        if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+        const rect = candidate.getBoundingClientRect?.();
+        return Boolean(rect && rect.width > 0 && rect.height > 0);
+    });
+}
+
+function isAutomaticGuidedTourSurfaceReady(root = document) {
+    if (hasVisibleNativeBlockingPopup(root)) return false;
+    return Boolean(findVisibleTourTarget([
+        '#extensions-settings-button > .drawer-toggle',
+        '#extensions-settings-button > .drawer-toggle > .drawer-icon',
+    ], root));
+}
+
+function cancelAutomaticGuidedTourWait() {
+    if (automaticGuidedTourDelayTimer !== null) {
+        clearTimeout(automaticGuidedTourDelayTimer);
+        automaticGuidedTourDelayTimer = null;
+    }
+    if (automaticGuidedTourPollTimer !== null) {
+        clearInterval(automaticGuidedTourPollTimer);
+        automaticGuidedTourPollTimer = null;
+    }
+}
+
+function tryStartAutomaticGuidedTour(root = document, startTour = startGuidedTour) {
+    if (guidedTourState || getSettings().onboardingCompleted) {
+        cancelAutomaticGuidedTourWait();
+        return false;
+    }
+    if (!isAutomaticGuidedTourSurfaceReady(root)) return false;
+    cancelAutomaticGuidedTourWait();
+    startTour();
+    return true;
+}
+
+function scheduleAutomaticGuidedTour({
+    root = document,
+    startTour = startGuidedTour,
+    delayMs = 700,
+    pollMs = 250,
+} = {}) {
+    cancelAutomaticGuidedTourWait();
+    const attemptStart = () => {
+        if (guidedTourState || getSettings().onboardingCompleted) {
+            cancelAutomaticGuidedTourWait();
+            return;
+        }
+        tryStartAutomaticGuidedTour(root, startTour);
+    };
+    automaticGuidedTourDelayTimer = -1;
+    const delayTimer = setTimeout(() => {
+        automaticGuidedTourDelayTimer = null;
+        if (guidedTourState || getSettings().onboardingCompleted) return;
+        if (tryStartAutomaticGuidedTour(root, startTour)) return;
+        automaticGuidedTourPollTimer = setInterval(attemptStart, pollMs);
+    }, delayMs);
+    // Do not resurrect a timer ID if a host executes the callback immediately.
+    if (automaticGuidedTourDelayTimer !== null) {
+        automaticGuidedTourDelayTimer = delayTimer;
+    }
+}
+
 function startGuidedTour(startIndex = 0) {
+    // Manual replay is intentionally immediate. It only cancels a pending
+    // first-run wait; popup/readiness gating belongs to the automatic path.
+    cancelAutomaticGuidedTourWait();
     stopGuidedTour(false);
+    const runId = ++guidedTourRunId;
     document.documentElement?.classList?.add('autopulse-tour-active');
-    ensureGuidedTourSurfaceVisible();
     const overlay = document.createElement('div');
     overlay.className = 'autopulse-tour-overlay';
     overlay.innerHTML = `
-        <section class="autopulse-tour-popover" role="dialog" aria-modal="true" aria-labelledby="autopulse_tour_title">
+        <div class="autopulse-tour-pointer" aria-hidden="true" hidden>➜</div>
+        <section class="autopulse-tour-popover" role="dialog" aria-labelledby="autopulse_tour_title" aria-describedby="autopulse_tour_body">
             <div class="autopulse-tour-meta">
                 <span class="autopulse-tour-counter"></span>
                 <button type="button" class="autopulse-tour-skip" aria-label="跳过新手指引">跳过</button>
             </div>
             <h3 id="autopulse_tour_title"></h3>
-            <p class="autopulse-tour-body"></p>
+            <p id="autopulse_tour_body" class="autopulse-tour-body" aria-live="polite"></p>
             <div class="autopulse-tour-actions">
                 <button type="button" class="menu_button autopulse-tour-previous">上一步</button>
                 <button type="button" class="menu_button autopulse-tour-next">下一步</button>
@@ -909,7 +1226,15 @@ function startGuidedTour(startIndex = 0) {
         </section>`;
     document.body.appendChild(overlay);
     const popover = overlay.querySelector('.autopulse-tour-popover');
+    // SillyTavern closes every open drawer when mousedown/touchstart bubbles
+    // from outside that drawer. The coachmark lives under <body>, so keep its
+    // own controls from being mistaken for an outside click while preserving
+    // normal click behavior on the highlighted real settings controls.
+    const keepSettingsDrawerOpen = event => event.stopPropagation();
+    popover.addEventListener('mousedown', keepSettingsDrawerOpen);
+    popover.addEventListener('touchstart', keepSettingsDrawerOpen, { passive: true });
     guidedTourState = {
+        runId,
         index: 0,
         overlay,
         popover,
@@ -918,14 +1243,15 @@ function startGuidedTour(startIndex = 0) {
         counter: popover.querySelector('.autopulse-tour-counter'),
         previous: popover.querySelector('.autopulse-tour-previous'),
         next: popover.querySelector('.autopulse-tour-next'),
+        pointer: overlay.querySelector('.autopulse-tour-pointer'),
         target: null,
+        targetActionHandler: null,
+        targetActionKeyHandler: null,
+        targetPreviousTabindex: undefined,
         previousFocus: document.activeElement,
     };
     guidedTourState.previous.addEventListener('click', () => renderGuidedTourStep(guidedTourState.index - 1));
-    guidedTourState.next.addEventListener('click', () => {
-        if (guidedTourState.index === GUIDED_TOUR_STEPS.length - 1) stopGuidedTour(true);
-        else renderGuidedTourStep(guidedTourState.index + 1);
-    });
+    guidedTourState.next.addEventListener('click', () => advanceGuidedTour());
     popover.querySelector('.autopulse-tour-skip').addEventListener('click', () => stopGuidedTour(true));
     window.addEventListener('resize', positionGuidedTour);
     window.addEventListener('scroll', positionGuidedTour, true);
@@ -933,7 +1259,6 @@ function startGuidedTour(startIndex = 0) {
     requestAnimationFrame(() => {
         if (!guidedTourState) return;
         renderGuidedTourStep(startIndex);
-        guidedTourState.next.focus();
     });
 }
 
@@ -1083,30 +1408,129 @@ async function fetchIndependentApiModels(rawEndpoint, apiKey) {
  */
 async function pluginRequest(endpoint, method = 'GET', body = null) {
     const ctx = SillyTavern.getContext();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId = controller
+        ? setTimeout(() => controller.abort(), PLUGIN_REQUEST_TIMEOUT_MS)
+        : null;
     const options = {
         method,
         headers: ctx.getRequestHeaders(),
     };
+    if (controller) options.signal = controller.signal;
     if (body) {
         options.body = JSON.stringify(body);
     }
-    const response = await fetch(`${API_BASE}${endpoint}`, options);
-    const payload = await response.json().catch(() => null);
-    if (!response.ok) {
-        const error = new Error(payload?.error || `Plugin request failed: ${response.status} ${response.statusText}`);
-        error.status = response.status;
-        error.payload = payload;
+    try {
+        const response = await fetch(`${API_BASE}${endpoint}`, options);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+            const error = new Error(payload?.error || `Plugin request failed: ${response.status} ${response.statusText}`);
+            error.status = response.status;
+            error.payload = payload;
+            throw error;
+        }
+        return payload;
+    } catch (error) {
+        if (controller?.signal?.aborted) {
+            const timeoutError = new Error(`Plugin request timed out after ${PLUGIN_REQUEST_TIMEOUT_MS / 1000}s`);
+            timeoutError.code = 'AUTOPULSE_PLUGIN_TIMEOUT';
+            throw timeoutError;
+        }
         throw error;
+    } finally {
+        if (timeoutId) clearTimeout(timeoutId);
     }
-    return payload;
 }
 
 async function acknowledgeQueueEvents(eventIds) {
     if (!Array.isArray(eventIds) || eventIds.length === 0) {
-        return;
+        return null;
     }
 
-    await pluginRequest('/queue/ack', 'POST', { eventIds });
+    return pluginRequest('/queue/ack', 'POST', { eventIds });
+}
+
+function getOfflineQueueEventIdCounts(queue) {
+    const counts = new Map();
+    for (const event of Array.isArray(queue) ? queue : []) {
+        const id = typeof event?.id === 'string' && event.id.length > 0
+            ? event.id
+            : null;
+        if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    return counts;
+}
+
+function validateOfflineQueueSelection(queue, selectedEvents) {
+    const events = Array.isArray(selectedEvents) ? selectedEvents : [];
+    const idCounts = getOfflineQueueEventIdCounts(queue);
+    const eventIds = [];
+    for (const event of events) {
+        const id = typeof event?.id === 'string' && event.id.length > 0
+            ? event.id
+            : null;
+        if (!id || idCounts.get(id) !== 1) {
+            return {
+                valid: false,
+                eventIds: [],
+                reason: !id
+                    ? '待处理触发缺少唯一事件 ID'
+                    : `事件 ID ${id} 在完整队列中不唯一`,
+            };
+        }
+        eventIds.push(id);
+    }
+    return {
+        valid: new Set(eventIds).size === eventIds.length,
+        eventIds,
+        reason: new Set(eventIds).size === eventIds.length
+            ? ''
+            : '所选待处理触发含有重复事件 ID',
+    };
+}
+
+async function acknowledgeQueueEventsVerified(eventIds) {
+    const uniqueIds = [...new Set(
+        (Array.isArray(eventIds) ? eventIds : [])
+            .filter(id => typeof id === 'string' && id.length > 0),
+    )];
+    if (uniqueIds.length === 0) {
+        return { remaining: await pluginRequest('/queue'), acknowledgementError: null };
+    }
+
+    let acknowledgementError = null;
+    try {
+        await acknowledgeQueueEvents(uniqueIds);
+    } catch (error) {
+        // The response may be lost after the server durably applied the ACK.
+        // A fresh queue read below is the source of truth.
+        acknowledgementError = error;
+    }
+
+    let remaining;
+    try {
+        remaining = await pluginRequest('/queue');
+    } catch (readError) {
+        throw acknowledgementError || readError;
+    }
+    const selectedIds = new Set(uniqueIds);
+    const residualEventIds = [
+        ...new Set(remaining
+            .map(event => event?.id)
+            .filter(id => selectedIds.has(id))),
+    ];
+    if (residualEventIds.length > 0) {
+        const verificationError = new Error(
+            acknowledgementError
+                ? `${acknowledgementError.message}; ${residualEventIds.length} 条事件仍在队列中`
+                : `服务端确认后仍有 ${residualEventIds.length} 条目标事件留在队列中`,
+        );
+        verificationError.remainingQueue = remaining;
+        verificationError.residualEventIds = residualEventIds;
+        verificationError.cause = acknowledgementError || undefined;
+        throw verificationError;
+    }
+    return { remaining, acknowledgementError };
 }
 
 function getEventTargetCharacterId(event) {
@@ -1116,9 +1540,13 @@ function getEventTargetCharacterId(event) {
 function eventTargetsCurrentCharacter(event, ctx = SillyTavern.getContext()) {
     const descriptor = getCharacterDescriptor(ctx);
     if (!descriptor) return false;
+    return eventTargetsCharacterKey(event, descriptor.characterKey);
+}
+
+function eventTargetsCharacterKey(event, characterKey) {
     const eventCharacterKey = event?.data?.characterKey;
-    if (eventCharacterKey) {
-        return String(eventCharacterKey) === descriptor.characterKey;
+    if (eventCharacterKey && characterKey) {
+        return String(eventCharacterKey) === String(characterKey);
     }
     // Numeric character array indexes are not stable across card reordering.
     // Both untargeted and numeric-only legacy events are quarantined instead of
@@ -1150,6 +1578,18 @@ function shouldSynthesizeOfflinePressure(event, groupedPressureLevels) {
     return levels.every(level => level === levels[0]);
 }
 
+function normalizeJealousyContextDepth(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return 10;
+    return Math.max(0, Math.min(50, Math.trunc(numeric)));
+}
+
+function takeRecentJealousyMessages(messages, depthValue) {
+    const depth = normalizeJealousyContextDepth(depthValue);
+    const source = Array.isArray(messages) ? messages : [];
+    return depth === 0 ? [] : source.slice(-depth);
+}
+
 function snapshotCurrentCharacterContext(ctx = SillyTavern.getContext()) {
     const characterId = getCurrentCharacterId(ctx);
     if (characterId === null) {
@@ -1159,14 +1599,346 @@ function snapshotCurrentCharacterContext(ctx = SillyTavern.getContext()) {
     if (!character) return;
 
     const settings = getSettings();
-    const depth = settings.jealousyContextDepth ?? 10;
-    jealousyContextCache[getStableCharacterKey(character)] = (ctx.chat || [])
-        .filter(m => !m.is_system)
-        .slice(-depth)
+    const depth = normalizeJealousyContextDepth(settings.jealousyContextDepth);
+    jealousyContextCache[getStableCharacterKey(character)] = takeRecentJealousyMessages(
+        (ctx.chat || []).filter(m => !m.is_system),
+        depth,
+    )
         .map(m => ({
             role: m.is_user ? 'user' : 'assistant',
             content: m.mes || '',
         }));
+}
+
+// ─── Offline Queue Review ────────────────────────────────────────────
+
+function summarizeOfflineQueue(queue, ctx = SillyTavern.getContext()) {
+    const events = Array.isArray(queue) ? queue : [];
+    let currentCharacter = 0;
+    let currentTimerTriggers = 0;
+    let currentScheduledTasks = 0;
+    let unsafeLegacy = 0;
+    for (const event of events) {
+        if (isUnsafeLegacyCharacterEvent(event)) {
+            unsafeLegacy++;
+        } else if (eventTargetsCurrentCharacter(event, ctx)) {
+            if (event.type === 'timer_trigger') {
+                currentCharacter++;
+                currentTimerTriggers++;
+            } else if (event.type === 'scheduled_task_trigger') {
+                currentCharacter++;
+                currentScheduledTasks++;
+            }
+        }
+    }
+    return {
+        total: events.length,
+        currentCharacter,
+        currentTimerTriggers,
+        currentScheduledTasks,
+        otherCharacters: Math.max(0, events.length - currentCharacter - unsafeLegacy),
+        unsafeLegacy,
+    };
+}
+
+function updateOfflineQueueUI(queue = offlineQueueSnapshot, errorMessage = '') {
+    offlineQueueSnapshot = Array.isArray(queue) ? queue : [];
+    const summary = summarizeOfflineQueue(offlineQueueSnapshot);
+    const descriptor = getCharacterDescriptor();
+    const count = $('#autopulse_queue_count');
+    const status = $('#autopulse_queue_status');
+    const mergeButton = $('#autopulse_queue_merge_current');
+    const processButton = $('#autopulse_queue_process_current');
+    const ignoreButton = $('#autopulse_queue_ignore_current');
+    const actionsLocked = offlineQueueReviewState !== 'review'
+        || offlineQueueReviewedEpoch !== offlineQueueReviewEpoch
+        || Boolean(offlineQueueReviewPromise)
+        || Boolean(offlineQueueProcessingPromise)
+        || offlineQueueLiveConsumptionActive;
+
+    count.text(String(summary.total));
+    count.toggleClass('is-empty', summary.total === 0);
+    $('#autopulse_queue_manage').prop(
+        'disabled',
+        Boolean(errorMessage)
+            || Boolean(offlineQueueReviewPromise)
+            || Boolean(offlineQueueProcessingPromise)
+            || offlineQueueReviewState === 'processing'
+            || offlineQueueLiveConsumptionActive,
+    );
+
+    if (errorMessage) {
+        status.text(`离线待处理触发读取失败：${errorMessage}`);
+    } else if (offlineQueueLiveConsumptionActive) {
+        status.text('正在处理刚到达的实时消息，完成后才能管理待处理触发。');
+    } else if (offlineQueueReviewState === 'processing') {
+        status.text('正在处理你已确认的离线触发，请不要关闭页面。');
+    } else if (summary.total === 0) {
+        status.text('没有离线待处理触发。');
+    } else if (offlineQueueReviewState === 'review') {
+        status.text(`所有角色共 ${summary.total} 条；自动生成已暂停，等待你的选择。`);
+    } else {
+        status.text(`所有角色共 ${summary.total} 条离线待处理触发。`);
+    }
+
+    $('#autopulse_queue_merge_current_label').text(descriptor
+        ? `把 ${descriptor.name} 的 ${summary.currentTimerTriggers} 次普通联系合并为 1 条`
+        : '请先打开角色私聊');
+    $('#autopulse_queue_process_current_label').text(descriptor
+        ? `生成 ${descriptor.name} 的全部 ${summary.currentCharacter} 条（可能 ${summary.currentCharacter} 次调用）`
+        : '请先打开角色私聊');
+    $('#autopulse_queue_ignore_current_label').text(descriptor
+        ? `忽略 ${descriptor.name} 的 ${summary.currentCharacter} 条（0 Token）`
+        : '请先打开角色私聊');
+    mergeButton.prop(
+        'disabled',
+        !descriptor
+            || summary.currentTimerTriggers === 0
+            || actionsLocked,
+    );
+    processButton.prop(
+        'disabled',
+        !descriptor
+            || summary.currentCharacter === 0
+            || actionsLocked,
+    );
+    ignoreButton.prop(
+        'disabled',
+        !descriptor
+            || summary.currentCharacter === 0
+            || actionsLocked,
+    );
+    $('#autopulse_queue_clear_all').prop(
+        'disabled',
+        summary.total === 0
+            || actionsLocked,
+    );
+    $('#autopulse_queue_modal_total').text(String(summary.total));
+    $('#autopulse_queue_modal_current').text(descriptor
+        ? `${descriptor.name}：${summary.currentCharacter} 条`
+        : '当前未打开角色私聊');
+    $('#autopulse_queue_modal_current_timer').text(String(summary.currentTimerTriggers));
+    $('#autopulse_queue_modal_current_tasks').text(String(summary.currentScheduledTasks));
+    $('#autopulse_queue_modal_other').text(
+        summary.otherCharacters > 0 ? `其他角色：${summary.otherCharacters} 条` : '其他角色：0 条',
+    );
+}
+
+function hideOfflineQueueDecision() {
+    offlineQueueModalVisible = false;
+    $('#autopulse_queue_modal').hide();
+}
+
+function canAutoConsumeQueueEvents() {
+    return offlineQueueReviewState === 'ready'
+        && offlineQueueReviewedEpoch === offlineQueueReviewEpoch
+        && !offlineQueueReviewPromise
+        && !offlineQueueProcessingPromise
+        && !offlineQueueLiveConsumptionActive;
+}
+
+function showOfflineQueueDecision(queue = offlineQueueSnapshot) {
+    offlineQueueSnapshot = Array.isArray(queue) ? queue : [];
+    if (offlineQueueSnapshot.length === 0) {
+        hideOfflineQueueDecision();
+        return false;
+    }
+    offlineQueueReviewState = 'review';
+    updateOfflineQueueUI(offlineQueueSnapshot);
+    offlineQueueModalVisible = true;
+    $('#autopulse_queue_modal').css('display', 'flex');
+    return true;
+}
+
+async function ensureOfflineQueueReviewed({ showPrompt = true, forceRefresh = false } = {}) {
+    if (useFallbackMode) return true;
+    if (offlineQueueReviewState === 'processing' || offlineQueueProcessingPromise) return false;
+    if (!forceRefresh
+        && offlineQueueReviewState === 'ready'
+        && offlineQueueReviewedEpoch === offlineQueueReviewEpoch) {
+        return true;
+    }
+    if (!forceRefresh
+        && offlineQueueReviewState === 'review'
+        && offlineQueueReviewedEpoch === offlineQueueReviewEpoch) {
+        return false;
+    }
+    if (offlineQueueReviewPromise) return offlineQueueReviewPromise;
+
+    offlineQueueReviewPromise = (async () => {
+        while (true) {
+            const reviewEpoch = offlineQueueReviewEpoch;
+            try {
+                const queue = await pluginRequest('/queue');
+                const reviewedQueue = await dropUnsafeLegacyOfflineEvents(queue);
+                // pageshow / online / a long heartbeat gap may invalidate this
+                // request while it is in flight. Never let that stale response
+                // reopen automatic consumption.
+                if (reviewEpoch !== offlineQueueReviewEpoch) {
+                    continue;
+                }
+
+                offlineQueueSnapshot = reviewedQueue;
+                offlineQueueReviewedEpoch = reviewEpoch;
+                if (offlineQueueSnapshot.length === 0) {
+                    offlineQueueReviewState = 'ready';
+                    hideOfflineQueueDecision();
+                    updateOfflineQueueUI([]);
+                    return true;
+                }
+
+                offlineQueueReviewState = 'review';
+                updateOfflineQueueUI(offlineQueueSnapshot);
+                if (showPrompt) showOfflineQueueDecision(offlineQueueSnapshot);
+                return false;
+            } catch (error) {
+                if (reviewEpoch !== offlineQueueReviewEpoch) {
+                    continue;
+                }
+                offlineQueueReviewedEpoch = -1;
+                offlineQueueReviewState = 'unchecked';
+                updateOfflineQueueUI(offlineQueueSnapshot, error.message);
+                console.error('[AutoPulse] Failed to inspect offline queue:', error);
+                return false;
+            }
+        }
+    })();
+    try {
+        return await offlineQueueReviewPromise;
+    } finally {
+        offlineQueueReviewPromise = null;
+        updateOfflineQueueUI(offlineQueueSnapshot);
+    }
+}
+
+async function openOfflineQueueManager() {
+    if (offlineQueueReviewState === 'processing'
+        || offlineQueueProcessingPromise
+        || offlineQueueLiveConsumptionActive) {
+        toastr.info('正在处理一条已经开始生成的消息，请完成后再管理队列。', 'AutoPulse');
+        return false;
+    }
+    offlineQueueReviewEpoch++;
+    offlineQueueReviewedEpoch = -1;
+    offlineQueueReviewState = 'unchecked';
+    const ready = await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+    if (ready) {
+        toastr.success('当前没有离线待处理触发。', 'AutoPulse');
+    } else if (offlineQueueSnapshot.length > 0 && !offlineQueueModalVisible) {
+        showOfflineQueueDecision(offlineQueueSnapshot);
+    }
+    return !ready;
+}
+
+async function clearOfflineQueue() {
+    if (useFallbackMode
+        || offlineQueueReviewPromise
+        || offlineQueueReviewedEpoch !== offlineQueueReviewEpoch
+        || offlineQueueReviewState !== 'review'
+        || offlineQueueReviewState === 'processing'
+        || offlineQueueProcessingPromise
+        || offlineQueueLiveConsumptionActive) {
+        return false;
+    }
+    const previousQueue = offlineQueueSnapshot;
+    const clearEpoch = offlineQueueReviewEpoch;
+    offlineQueueReviewState = 'processing';
+    updateOfflineQueueUI(previousQueue);
+    try {
+        const result = await pluginRequest('/queue', 'DELETE');
+        const removed = Number.isFinite(Number(result?.removed))
+            ? Number(result.removed)
+            : previousQueue.length;
+        offlineQueueSnapshot = [];
+        hideOfflineQueueDecision();
+        if (clearEpoch === offlineQueueReviewEpoch) {
+            offlineQueueReviewedEpoch = clearEpoch;
+            offlineQueueReviewState = 'ready';
+            updateOfflineQueueUI([]);
+        } else {
+            offlineQueueReviewedEpoch = -1;
+            offlineQueueReviewState = 'unchecked';
+            updateOfflineQueueUI([]);
+            await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        }
+        toastr.success(`已清空 ${removed} 条离线待处理触发，未调用模型。`, 'AutoPulse');
+        return true;
+    } catch (error) {
+        offlineQueueSnapshot = previousQueue;
+        if (clearEpoch === offlineQueueReviewEpoch) {
+            offlineQueueReviewedEpoch = clearEpoch;
+            offlineQueueReviewState = 'review';
+            showOfflineQueueDecision(previousQueue);
+            updateOfflineQueueUI(previousQueue, error.message);
+        } else {
+            offlineQueueReviewedEpoch = -1;
+            offlineQueueReviewState = 'unchecked';
+            updateOfflineQueueUI(previousQueue, error.message);
+            await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        }
+        toastr.error(`清空离线待处理触发失败：${error.message}`, 'AutoPulse', { escapeHtml: true });
+        return false;
+    }
+}
+
+function invalidateOfflineQueueReview(reason = 'resume') {
+    if (useFallbackMode) return false;
+    offlineQueueReviewEpoch++;
+    offlineQueueReviewedEpoch = -1;
+    if (offlineQueueReviewState !== 'processing') {
+        offlineQueueReviewState = 'unchecked';
+        updateOfflineQueueUI(offlineQueueSnapshot);
+    }
+    console.log(`[AutoPulse] Offline queue review invalidated (${reason}).`);
+    return true;
+}
+
+async function handleOfflineQueueResume(reason = 'resume') {
+    if (!invalidateOfflineQueueReview(reason)) return true;
+    if (offlineQueueReviewState === 'processing' || offlineQueueProcessingPromise) {
+        return false;
+    }
+    return ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+}
+
+async function handleOfflineQueueChatChanged(ctx = SillyTavern.getContext()) {
+    if (!invalidateOfflineQueueReview('chat-changed')) return true;
+    // A different role may have accumulated events while it was not the active
+    // private chat. Re-read the durable queue before /pending can consume any
+    // event for the newly opened role.
+    if (!getCharacterDescriptor(ctx)
+        || offlineQueueReviewState === 'processing'
+        || offlineQueueProcessingPromise) {
+        return false;
+    }
+    return ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+}
+
+function registerOfflineQueueResumeListeners() {
+    if (offlineQueueResumeListenersRegistered) return;
+    offlineQueueResumeListenersRegistered = true;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            void handleOfflineQueueResume('visibilitychange');
+        }
+    });
+    window.addEventListener('pageshow', () => {
+        void handleOfflineQueueResume('pageshow');
+    });
+    window.addEventListener('online', () => {
+        void handleOfflineQueueResume('online');
+    });
+}
+
+function recordOfflineQueuePollTick(now = Date.now()) {
+    const timestamp = Number(now) || 0;
+    const previousTick = offlineQueueLastPollTickAt;
+    offlineQueueLastPollTickAt = timestamp;
+    if (previousTick > 0 && timestamp - previousTick > OFFLINE_QUEUE_STALE_AFTER_MS) {
+        invalidateOfflineQueueReview('long-poll-gap');
+        return true;
+    }
+    return false;
 }
 
 // ─── Polling Connection (Web Worker) ─────────────────────────────────
@@ -1177,6 +1949,7 @@ function snapshotCurrentCharacterContext(ctx = SillyTavern.getContext()) {
  */
 function startPolling() {
     stopPolling();
+    offlineQueueLastPollTickAt = Date.now();
 
     // Initial connection check
     checkServerConnection();
@@ -1211,6 +1984,9 @@ function startPolling() {
  */
 function startPollingFallback() {
     stopPolling();
+    if (!offlineQueueLastPollTickAt) {
+        offlineQueueLastPollTickAt = Date.now();
+    }
     pollingInterval = setInterval(async () => {
         await pollForEvents();
     }, POLL_INTERVAL_MS);
@@ -1243,6 +2019,7 @@ async function checkServerConnection() {
     } catch (e) {
         if (isConnected) {
             isConnected = false;
+            invalidateOfflineQueueReview('server-status-failed');
             updateStatusUI('disconnected');
             console.warn('[AutoPulse] Server plugin disconnected');
         }
@@ -1253,66 +2030,142 @@ async function checkServerConnection() {
  * Poll for pending events from the server plugin.
  */
 async function pollForEvents() {
-    try {
-        const ctx = SillyTavern.getContext();
-        // Pause polling if no active chat to prevent consuming and losing events
-        if (!getCharacterDescriptor(ctx)) {
-            return;
-        }
+    recordOfflineQueuePollTick();
+    if (pollForEventsPromise) return pollForEventsPromise;
+    pollForEventsPromise = (async () => {
+        try {
+            // Fail closed: no /pending read or model call is allowed until the
+            // server's pre-existing durable queue has been inspected.
+            if (!await ensureOfflineQueueReviewed({ showPrompt: true })) {
+                return;
+            }
+            const ctx = SillyTavern.getContext();
+            // Pause polling if no active chat to prevent consuming and losing events
+            if (!getCharacterDescriptor(ctx)) {
+                return;
+            }
 
-        const response = await pluginRequest('/pending');
+            const response = await pluginRequest('/pending');
+            // A queue review may have started while /pending was in flight.
+            // Re-check after the response and before every paid generation.
+            if (!canAutoConsumeQueueEvents()) return;
 
-        if (!isConnected) {
-            isConnected = true;
-            updateStatusUI('connected');
-        }
+            if (!isConnected) {
+                isConnected = true;
+                updateStatusUI('connected');
+            }
 
-        if (response.events && response.events.length > 0) {
-            console.log(`[AutoPulse] Received ${response.events.length} event(s) from server`);
+            if (response.events && response.events.length > 0) {
+                console.log(`[AutoPulse] Received ${response.events.length} event(s) from server`);
 
-            for (const event of response.events) {
-                if (isUnsafeLegacyCharacterEvent(event)) {
-                    console.warn(`[AutoPulse] Dropping unsafe legacy event ${event.id || '(no id)'}: no stable characterKey; numeric indexes can be reordered.`);
-                    if (event.id) await acknowledgeQueueEvents([event.id]);
-                    continue;
-                }
-                if (!eventTargetsCurrentCharacter(event, SillyTavern.getContext())) {
-                    console.log(`[AutoPulse] Deferring event ${event.id}; it belongs to another character`);
-                    continue;
-                }
+                for (const event of response.events) {
+                    if (!canAutoConsumeQueueEvents()) return;
+                    if (isUnsafeLegacyCharacterEvent(event)) {
+                        console.warn(`[AutoPulse] Dropping unsafe legacy event ${event.id || '(no id)'}: no stable characterKey; numeric indexes can be reordered.`);
+                        if (event.id) await acknowledgeQueueEvents([event.id]);
+                        continue;
+                    }
+                    if (!eventTargetsCurrentCharacter(event, SillyTavern.getContext())) {
+                        console.log(`[AutoPulse] Deferring event ${event.id}; it belongs to another character`);
+                        continue;
+                    }
 
-                let handled = false;
-                if (event.type === 'timer_trigger') {
-                    const data = event.data;
-                    console.log('[AutoPulse] Timer triggered:', data);
-                    handled = await handleTrigger(data.prompt, `timer_trigger:${data.intervalMinutes}`, {
-                        eventTimestamp: event.timestamp,
-                        eventId: event.id,
-                        pressureLevel: data.pressureLevel,
-                        suppressPressureEscalation: true,
-                    });
-                } else if (event.type === 'scheduled_task_trigger') {
-                    const data = event.data;
-                    console.log('[AutoPulse] Scheduled task triggered:', data);
-                    handled = await handleTrigger(data.prompt, `scheduled_task:${data.taskName}`, {
-                        eventTimestamp: event.timestamp,
-                        eventId: event.id,
-                        pressureLevel: data.pressureLevel,
-                        suppressPressureEscalation: true,
-                    });
-                }
+                    let handled = false;
+                    if (event.type === 'timer_trigger' || event.type === 'scheduled_task_trigger') {
+                        offlineQueueLiveConsumptionActive = true;
+                        updateOfflineQueueUI(offlineQueueSnapshot);
+                        try {
+                            const data = event.data || {};
+                            if (event.type === 'timer_trigger') {
+                                console.log('[AutoPulse] Timer triggered:', data);
+                                handled = await handleTrigger(data.prompt, `timer_trigger:${data.intervalMinutes}`, {
+                                    eventTimestamp: event.timestamp,
+                                    eventId: event.id,
+                                    eventIds: [event.id],
+                                    eventFingerprints: makeOfflineEventFingerprintRecords([event]),
+                                    pressureLevel: data.pressureLevel,
+                                    suppressPressureEscalation: true,
+                                });
+                            } else {
+                                console.log('[AutoPulse] Scheduled task triggered:', data);
+                                handled = await handleTrigger(data.prompt, `scheduled_task:${data.taskName}`, {
+                                    eventTimestamp: event.timestamp,
+                                    eventId: event.id,
+                                    eventIds: [event.id],
+                                    eventFingerprints: makeOfflineEventFingerprintRecords([event]),
+                                    pressureLevel: data.pressureLevel,
+                                    suppressPressureEscalation: true,
+                                });
+                            }
 
-                if (handled && event.id) {
-                    await acknowledgeQueueEvents([event.id]);
+                            // Keep queue management locked until the successful
+                            // generation is durably acknowledged. Otherwise a
+                            // manager read racing this ACK could offer the same
+                            // event for a second confirmed generation.
+                            if (handled && event.id) {
+                                try {
+                                    await acknowledgeQueueEventsVerified([event.id]);
+                                } catch (ackError) {
+                                    // The reply may already be saved while the
+                                    // durable queue still contains the event.
+                                    // Re-open explicit review now, where the
+                                    // saved event fingerprint can reconcile it
+                                    // without another model call.
+                                    invalidateOfflineQueueReview('live-ack-failed');
+                                    await ensureOfflineQueueReviewed({
+                                        showPrompt: true,
+                                        forceRefresh: true,
+                                    });
+                                    toastr.warning(
+                                        '消息已经生成，但服务端确认失败；已暂停自动重试，请在待处理触发中确认。',
+                                        'AutoPulse',
+                                    );
+                                    console.warn(
+                                        '[AutoPulse] Live event acknowledgement was not verified:',
+                                        ackError,
+                                    );
+                                    return;
+                                }
+                            }
+                            if (!handled) {
+                                // A provider may already have billed a failed
+                                // generation (for example, chat persistence then
+                                // failed). Stop all automatic retries until the
+                                // user explicitly chooses.
+                                invalidateOfflineQueueReview('unhandled-event');
+                                await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+                                toastr.warning(
+                                    '这条消息生成或保存失败，已暂停自动重试。再次点“生成”可能再次调用模型；也可以直接清空。',
+                                    'AutoPulse',
+                                );
+                                return;
+                            }
+                        } finally {
+                            offlineQueueLiveConsumptionActive = false;
+                            updateOfflineQueueUI(offlineQueueSnapshot);
+                        }
+                    }
                 }
             }
-        }
-    } catch (e) {
-        if (isConnected) {
-            isConnected = false;
-            updateStatusUI('disconnected');
+        } catch (e) {
+            // Fail closed even when another status request already painted the
+            // UI as disconnected. Otherwise repeated /pending failures could
+            // leave a previously reviewed "ready" gate open and treat events
+            // accumulated during the outage as live on reconnect.
+            if (!useFallbackMode) {
+                invalidateOfflineQueueReview('polling-failed');
+            }
+            if (isConnected) {
+                isConnected = false;
+                updateStatusUI('disconnected');
+            }
             console.warn('[AutoPulse] Polling failed:', e.message);
         }
+    })();
+    try {
+        return await pollForEventsPromise;
+    } finally {
+        pollForEventsPromise = null;
     }
 }
 
@@ -1434,7 +2287,7 @@ async function persistCharacterMessage(target, message, persistenceMarker) {
  * Integrates pressure system for emotional context.
  * @param {string} customPrompt Custom prompt override
  * @param {string} source Description of what triggered this
- * @param {{eventTimestamp?: number, eventId?: string, pressureLevel?: number, suppressPressureEscalation?: boolean}} options
+ * @param {{eventTimestamp?: number, eventId?: string, eventIds?: string[], eventFingerprints?: Array<{id: string, fingerprint: string}>, pressureLevel?: number, suppressPressureEscalation?: boolean, expectedTarget?: object, expectedScopeRevision?: number}} options
  */
 async function handleTrigger(customPrompt, source = '自动消息', options = {}) {
     if (isGenerating) {
@@ -1444,6 +2297,13 @@ async function handleTrigger(customPrompt, source = '自动消息', options = {}
 
     const ctx = SillyTavern.getContext();
     const triggerScopeRevision = characterScopeRevision;
+    if (options.expectedTarget
+        && (!targetIsCurrent(options.expectedTarget, ctx)
+            || (Number.isFinite(options.expectedScopeRevision)
+                && Number(options.expectedScopeRevision) !== characterScopeRevision))) {
+        console.log('[AutoPulse] Confirmed offline target changed before generation; skipping trigger');
+        return false;
+    }
 
     const target = captureCharacterTarget(ctx);
     if (!target) {
@@ -1465,6 +2325,19 @@ async function handleTrigger(customPrompt, source = '自动消息', options = {}
         : pressureLevel;
     const eventTimestamp = Number(options.eventTimestamp) || null;
     const eventId = options.eventId ? String(options.eventId) : null;
+    const eventIds = Array.isArray(options.eventIds)
+        ? [...new Set(options.eventIds.map(id => String(id)).filter(Boolean))]
+        : (eventId ? [eventId] : []);
+    const eventFingerprints = Array.isArray(options.eventFingerprints)
+        ? options.eventFingerprints
+            .map(record => ({
+                id: typeof record?.id === 'string' ? record.id : '',
+                fingerprint: typeof record?.fingerprint === 'string'
+                    ? record.fingerprint
+                    : '',
+            }))
+            .filter(record => record.id && record.fingerprint)
+        : [];
 
     if (eventId && target.chat.some(message => message?.extra?.autopulse_event_id === eventId)) {
         console.log(`[AutoPulse] Event ${eventId} is already saved; acknowledging without generating a duplicate.`);
@@ -1493,7 +2366,9 @@ async function handleTrigger(customPrompt, source = '自动消息', options = {}
             console.warn('[AutoPulse] Generated empty response, skipping');
             return false;
         }
-        if (!targetIsCurrent(target)) {
+        if (!targetIsCurrent(target)
+            || (Number.isFinite(options.expectedScopeRevision)
+                && Number(options.expectedScopeRevision) !== characterScopeRevision)) {
             console.warn('[AutoPulse] Character/chat changed during generation; discarding the stale result.');
             return false;
         }
@@ -1518,6 +2393,8 @@ async function handleTrigger(customPrompt, source = '自动消息', options = {}
                 autopulse_timestamp: Date.now(),
                 autopulse_event_timestamp: eventTimestamp,
                 autopulse_event_id: persistenceMarker,
+                autopulse_event_ids: eventIds,
+                autopulse_event_fingerprints: eventFingerprints,
                 autopulse_character_key: target.characterKey,
                 autopulse_pressure: effectivePressureLevel,
             },
@@ -1732,88 +2609,512 @@ function sendDesktopNotification(characterName, message) {
 }
 
 
-async function processOfflineQueue() {
-    try {
+function canonicalizeOfflineFingerprintValue(value) {
+    if (Array.isArray(value)) {
+        return value.map(canonicalizeOfflineFingerprintValue);
+    }
+    if (value && typeof value === 'object') {
+        return Object.keys(value)
+            .sort()
+            .map(key => [key, canonicalizeOfflineFingerprintValue(value[key])]);
+    }
+    if (value === undefined) return ['__undefined__'];
+    if (typeof value === 'number' && !Number.isFinite(value)) return [`__${String(value)}__`];
+    return value;
+}
+
+function makeOfflineQueueFingerprint(queue) {
+    return JSON.stringify(
+        (Array.isArray(queue) ? queue : []).map(canonicalizeOfflineFingerprintValue),
+    );
+}
+
+function makeOfflineEventFingerprint(event) {
+    const canonicalEvent = JSON.stringify(canonicalizeOfflineFingerprintValue(event));
+    const [h1, h2] = hashCharacterKey(canonicalEvent);
+    return `offline_fp_v1_${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+function makeOfflineEventMarker(event) {
+    const fingerprint = `offline-event:${makeOfflineEventFingerprint(event)}`;
+    const [h1, h2] = hashCharacterKey(fingerprint);
+    return `offline_event_${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+function getOfflineEventMarkerForTarget(event, target) {
+    const legacyMarker = typeof event?.id === 'string' ? event.id : '';
+    if (legacyMarker && target?.chat?.some(
+        message => message?.extra?.autopulse_event_id === legacyMarker,
+    )) {
+        // 2.2.2 used the raw queue ID as its durable marker. Preserve that
+        // retry path so an upgrade after a lost ACK does not regenerate.
+        return legacyMarker;
+    }
+    return makeOfflineEventMarker(event);
+}
+
+function makeOfflineAggregateMarker(events) {
+    const stableBatch = [...events].sort((left, right) => (
+        Number(left?.timestamp || 0) - Number(right?.timestamp || 0)
+        || String(left?.id || '').localeCompare(String(right?.id || ''))
+    ));
+    const fingerprint = `offline-aggregate:${makeOfflineQueueFingerprint(stableBatch)}`;
+    const [h1, h2] = hashCharacterKey(fingerprint);
+    return `offline_aggregate_${h1.toString(36)}_${h2.toString(36)}`;
+}
+
+function makeOfflineEventFingerprintRecords(events) {
+    return (Array.isArray(events) ? events : []).map(event => ({
+        id: String(event.id),
+        fingerprint: makeOfflineEventFingerprint(event),
+    }));
+}
+
+function getPersistedOfflineEventFingerprints(target) {
+    const fingerprints = new Map();
+    for (const message of Array.isArray(target?.chat) ? target.chat : []) {
+        const records = message?.extra?.autopulse_event_fingerprints;
+        if (!Array.isArray(records)) continue;
+        for (const record of records) {
+            const id = typeof record?.id === 'string' ? record.id : '';
+            const fingerprint = typeof record?.fingerprint === 'string'
+                ? record.fingerprint
+                : '';
+            if (!id || !fingerprint) continue;
+            const known = fingerprints.get(id) || new Set();
+            known.add(fingerprint);
+            fingerprints.set(id, known);
+        }
+    }
+    return fingerprints;
+}
+
+function persistedMessageCoversOfflineEvent(event, persistedFingerprints) {
+    const id = typeof event?.id === 'string' ? event.id : '';
+    return Boolean(
+        id
+        && persistedFingerprints.get(id)?.has(makeOfflineEventFingerprint(event)),
+    );
+}
+
+function getOfflineAggregatePressureLevel(events, settings = getSettings()) {
+    if (!settings.pressureEnabled) return 0;
+    const levels = events.map(event => (
+        Number.isFinite(Number(event?.data?.pressureLevel))
+            ? Number(event.data.pressureLevel)
+            : 0
+    ));
+    if (levels.length === 0) return 0;
+    const maxLevel = Number(settings.pressureMaxLevel) || 4;
+    const allEqual = levels.every(level => level === levels[0]);
+    const finalLevel = allEqual ? levels[0] + levels.length - 1 : Math.max(...levels);
+    return Math.max(0, Math.min(maxLevel, finalLevel));
+}
+
+function formatOfflineAggregateDuration(milliseconds) {
+    const totalMinutes = Math.max(0, Math.round(Number(milliseconds || 0) / 60000));
+    if (totalMinutes < 60) return `${totalMinutes} 分钟`;
+    const totalHours = Math.round(totalMinutes / 60);
+    if (totalHours < 48) return `${totalHours} 小时`;
+    return `${Math.round(totalHours / 24)} 天`;
+}
+
+function buildOfflineAggregatePrompt(events, target) {
+    const ordered = [...events].sort((a, b) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0));
+    const timestamps = ordered
+        .map(event => Number(event?.timestamp))
+        .filter(Number.isFinite);
+    const firstTimestamp = timestamps[0] || Date.now();
+    const lastTimestamp = timestamps[timestamps.length - 1] || firstTimestamp;
+    const missedDuration = formatOfflineAggregateDuration(Date.now() - firstTimestamp);
+    const lastPrompt = [...ordered]
+        .reverse()
+        .map(event => String(event?.data?.prompt || '').trim())
+        .find(Boolean);
+    const basePrompt = lastPrompt || getCharacterTimerConfig(target).prompt || DEFAULT_PROMPT;
+    const firstTime = new Date(firstTimestamp).toLocaleString();
+    const lastTime = new Date(lastTimestamp).toLocaleString();
+    return `（AutoPulse 系统提示：用户离线期间，${target.name} 的普通主动联系计时器共错过了 ${ordered.length} 次触发。最早触发于 ${firstTime}，最后触发于 ${lastTime}，距最早触发约 ${missedDuration}。现在用户已经回来，请只生成一条此刻发送的、自然且符合角色人设的回归联系消息。可以体现等待、想念、担心或不满，但不要逐条补发，不要列举触发次数，不要解释计时器、离线队列或本系统提示。）\n${basePrompt}`;
+}
+
+async function dropUnsafeLegacyOfflineEvents(queue) {
+    const events = Array.isArray(queue) ? queue : [];
+    const idCounts = getOfflineQueueEventIdCounts(events);
+    const unsafeIds = events
+        .filter(isUnsafeLegacyCharacterEvent)
+        .map(event => event?.id)
+        .filter(id => (
+            typeof id === 'string'
+            && id.length > 0
+            && idCounts.get(id) === 1
+        ));
+    if (unsafeIds.length === 0) return events;
+
+    console.warn(`[AutoPulse] Dropping ${unsafeIds.length} unsafe legacy queued event(s): stable characterKey is required.`);
+    await acknowledgeQueueEvents(unsafeIds);
+    const acknowledgedIds = new Set(unsafeIds);
+    return events.filter(event => !acknowledgedIds.has(event?.id));
+}
+
+function applyOfflineQueueActionSnapshot(queue, actionEpoch, errorMessage = '') {
+    offlineQueueSnapshot = Array.isArray(queue) ? queue : [];
+    if (actionEpoch === offlineQueueReviewEpoch) {
+        offlineQueueReviewedEpoch = actionEpoch;
+        offlineQueueReviewState = offlineQueueSnapshot.length === 0 ? 'ready' : 'review';
+    } else {
+        offlineQueueReviewedEpoch = -1;
+        offlineQueueReviewState = 'unchecked';
+    }
+    updateOfflineQueueUI(offlineQueueSnapshot, errorMessage);
+    if (offlineQueueSnapshot.length > 0 && offlineQueueReviewState === 'review') {
+        showOfflineQueueDecision(offlineQueueSnapshot);
+    } else {
+        hideOfflineQueueDecision();
+    }
+}
+
+async function processOfflineQueue(options = {}) {
+    if (options.confirmed !== true) {
+        return ensureOfflineQueueReviewed({ showPrompt: true });
+    }
+    const mode = options.mode === 'single' ? 'single' : 'all';
+    if (offlineQueueProcessingPromise) {
+        if (offlineQueueProcessingAction === mode) return offlineQueueProcessingPromise;
+        toastr.info('另一个待处理触发操作正在进行，请完成后再选择。', 'AutoPulse');
+        return false;
+    }
+    if (offlineQueueLiveConsumptionActive) {
+        toastr.info('正在处理一条已经开始生成的消息，请完成后再管理待处理触发。', 'AutoPulse');
+        return false;
+    }
+    if (offlineQueueReviewState !== 'review'
+        || offlineQueueReviewedEpoch !== offlineQueueReviewEpoch) {
+        await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        return false;
+    }
+
+    const expectedFingerprint = makeOfflineQueueFingerprint(offlineQueueSnapshot);
+    offlineQueueProcessingAction = mode;
+    offlineQueueProcessingPromise = (async () => {
         const ctx = SillyTavern.getContext();
-        // Pause processing if no active chat
-        if (!getCharacterDescriptor(ctx)) {
-            console.log('[AutoPulse] No character private chat, deferring offline queue processing.');
-            return;
-        }
-        const settings = getSettings();
-
-        const queue = await pluginRequest('/queue');
-        if (!queue || queue.length === 0) return;
-
-        console.log(`[AutoPulse] Processing ${queue.length} queued event(s)...`);
-        toastr.info(`有 ${queue.length} 条离线消息待处理`, 'AutoPulse');
-
-        const processedEventIds = [];
-        const groupedPressureLevels = new Map();
-        const replayPressureCounts = new Map();
-
-        for (const event of queue) {
-            if (isUnsafeLegacyCharacterEvent(event)) {
-                continue;
-            }
-            if (event.type !== 'timer_trigger') {
-                continue;
-            }
-            if (!eventTargetsCurrentCharacter(event, SillyTavern.getContext())) {
-                continue;
-            }
-            const key = getPressureEventKey(event);
-            const levels = groupedPressureLevels.get(key) || [];
-            levels.push(Number.isFinite(Number(event.data?.pressureLevel)) ? Number(event.data.pressureLevel) : 0);
-            groupedPressureLevels.set(key, levels);
+        const confirmedTarget = captureCharacterTarget(ctx);
+        const confirmedScopeRevision = characterScopeRevision;
+        const replayEpoch = offlineQueueReviewEpoch;
+        if (!confirmedTarget) {
+            offlineQueueReviewState = 'review';
+            updateOfflineQueueUI(offlineQueueSnapshot);
+            showOfflineQueueDecision(offlineQueueSnapshot);
+            toastr.warning('请先打开要处理待触发记录的角色私聊；群聊不会生成。', 'AutoPulse');
+            return false;
         }
 
-        for (const event of queue) {
-            if (isUnsafeLegacyCharacterEvent(event)) {
-                console.warn(`[AutoPulse] Acknowledging and dropping unsafe legacy queued event ${event.id || '(no id)'}: stable characterKey is required.`);
-                if (event.id) processedEventIds.push(event.id);
-                continue;
+        offlineQueueReviewState = 'processing';
+        hideOfflineQueueDecision();
+        updateOfflineQueueUI(offlineQueueSnapshot);
+
+        try {
+            let queue = await pluginRequest('/queue');
+            queue = await dropUnsafeLegacyOfflineEvents(queue);
+            if (replayEpoch !== offlineQueueReviewEpoch
+                || confirmedScopeRevision !== characterScopeRevision
+                || !targetIsCurrent(confirmedTarget)) {
+                applyOfflineQueueActionSnapshot(queue, replayEpoch);
+                toastr.warning('当前角色或聊天窗口已经变化，请在目标私聊中重新确认。', 'AutoPulse');
+                return false;
             }
-            if (!eventTargetsCurrentCharacter(event, SillyTavern.getContext())) {
-                continue;
+            if (makeOfflineQueueFingerprint(queue) !== expectedFingerprint) {
+                applyOfflineQueueActionSnapshot(queue, replayEpoch);
+                toastr.warning('待处理触发的内容或数量已经变化，请按最新列表再次确认。', 'AutoPulse');
+                return false;
+            }
+            if (queue.length === 0) {
+                applyOfflineQueueActionSnapshot([], replayEpoch);
+                return true;
             }
 
-            const prompt = event.data?.prompt || '';
-            const source = event.type === 'timer_trigger'
-                ? `离线定时消息`
-                : `离线定时任务: ${event.data?.taskName || '未知'}`;
-
-            // Wait a bit between messages to avoid rate limiting
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            const pressureKey = getPressureEventKey(event);
-            const replayIndex = replayPressureCounts.get(pressureKey) || 0;
-            replayPressureCounts.set(pressureKey, replayIndex + 1);
-            const basePressureLevel = Number.isFinite(Number(event.data?.pressureLevel)) ? Number(event.data.pressureLevel) : 0;
-            const replayPressureLevel = shouldSynthesizeOfflinePressure(event, groupedPressureLevels)
-                ? Math.min(settings.pressureMaxLevel || 4, basePressureLevel + replayIndex)
-                : basePressureLevel;
-            const handled = await handleTrigger(prompt, source, {
-                eventTimestamp: event.timestamp,
-                eventId: event.id,
-                pressureLevel: replayPressureLevel,
-                suppressPressureEscalation: true,
-            });
-            if (!handled) {
-                console.warn('[AutoPulse] Stopping offline queue processing early to avoid dropping unhandled events.');
-                break;
+            console.log(`[AutoPulse] Processing confirmed offline queue for ${confirmedTarget.name} (${mode})...`);
+            const settings = getSettings();
+            const targetEvents = queue.filter(event => (
+                ['timer_trigger', 'scheduled_task_trigger'].includes(event.type)
+                && eventTargetsCharacterKey(event, confirmedTarget.characterKey)
+            ));
+            const selectedEvents = mode === 'single'
+                ? targetEvents.filter(event => event.type === 'timer_trigger')
+                : targetEvents;
+            if (selectedEvents.length === 0) {
+                applyOfflineQueueActionSnapshot(queue, replayEpoch);
+                toastr.info(
+                    mode === 'single'
+                        ? '当前角色没有可合并的普通自动联系；定时任务仍需单独决定。'
+                        : '当前角色没有可生成的待处理触发。',
+                    'AutoPulse',
+                );
+                return false;
+            }
+            const selection = validateOfflineQueueSelection(queue, selectedEvents);
+            if (!selection.valid) {
+                applyOfflineQueueActionSnapshot(queue, replayEpoch);
+                toastr.warning(`${selection.reason}，已拒绝调用模型或删除记录。`, 'AutoPulse');
+                return false;
             }
 
-            if (event.id) {
-                processedEventIds.push(event.id);
+            const completedEventIds = [];
+            const generatedEventIds = [];
+            let workingQueue = queue;
+            let replayFailed = false;
+            const persistedFingerprints = getPersistedOfflineEventFingerprints(confirmedTarget);
+            const coveredEvents = selectedEvents.filter(event => (
+                persistedMessageCoversOfflineEvent(event, persistedFingerprints)
+            ));
+            const coveredIds = coveredEvents.map(event => event.id);
+            const coveredIdSet = new Set(coveredIds);
+            const pendingSelectedEvents = selectedEvents.filter(
+                event => !coveredIdSet.has(event.id),
+            );
+
+            if (coveredIds.length > 0) {
+                const verified = await acknowledgeQueueEventsVerified(coveredIds);
+                workingQueue = await dropUnsafeLegacyOfflineEvents(verified.remaining);
+                completedEventIds.push(...coveredIds);
+                const expectedAfterCovered = queue.filter(event => !coveredIdSet.has(event?.id));
+                if (makeOfflineQueueFingerprint(workingQueue)
+                    !== makeOfflineQueueFingerprint(expectedAfterCovered)) {
+                    applyOfflineQueueActionSnapshot(workingQueue, replayEpoch);
+                    toastr.warning(
+                        '补确认期间待处理触发又发生变化；已移除保存过的记录，其余请按最新列表重新确认。',
+                        'AutoPulse',
+                    );
+                    return false;
+                }
             }
+
+            if (mode === 'single') {
+                if (pendingSelectedEvents.length > 0) {
+                    if (replayEpoch !== offlineQueueReviewEpoch
+                        || confirmedScopeRevision !== characterScopeRevision
+                        || !targetIsCurrent(confirmedTarget)) {
+                        console.warn('[AutoPulse] Confirmed aggregate target changed before model generation.');
+                        applyOfflineQueueActionSnapshot(workingQueue, replayEpoch);
+                        toastr.warning('角色或聊天窗口已经变化，待处理触发仍保留，请重新确认。', 'AutoPulse');
+                        return false;
+                    }
+                    const aggregateMarker = makeOfflineAggregateMarker(pendingSelectedEvents);
+                    const handled = await handleTrigger(
+                        buildOfflineAggregatePrompt(pendingSelectedEvents, confirmedTarget),
+                        `离线聚合回归（合并 ${pendingSelectedEvents.length} 次普通联系）`,
+                        {
+                            eventId: aggregateMarker,
+                            eventIds: pendingSelectedEvents.map(event => event.id),
+                            eventFingerprints: makeOfflineEventFingerprintRecords(pendingSelectedEvents),
+                            pressureLevel: getOfflineAggregatePressureLevel(pendingSelectedEvents, settings),
+                            suppressPressureEscalation: true,
+                            expectedTarget: confirmedTarget,
+                            expectedScopeRevision: confirmedScopeRevision,
+                        },
+                    );
+                    if (!handled) {
+                        console.warn('[AutoPulse] Aggregate offline generation was not durably handled.');
+                        replayFailed = true;
+                    } else {
+                        generatedEventIds.push(...pendingSelectedEvents.map(event => event.id));
+                    }
+                }
+            } else {
+                const groupedPressureLevels = new Map();
+                const replayPressureCounts = new Map();
+                for (const event of pendingSelectedEvents) {
+                    if (event.type !== 'timer_trigger') continue;
+                    const key = getPressureEventKey(event);
+                    const levels = groupedPressureLevels.get(key) || [];
+                    levels.push(Number.isFinite(Number(event.data?.pressureLevel))
+                        ? Number(event.data.pressureLevel)
+                        : 0);
+                    groupedPressureLevels.set(key, levels);
+                }
+
+                for (const event of pendingSelectedEvents) {
+                    const prompt = event.data?.prompt || '';
+                    const source = event.type === 'timer_trigger'
+                        ? '离线普通自动联系'
+                        : `离线定时任务: ${event.data?.taskName || '未知'}`;
+
+                    // Wait a bit between explicitly approved messages to avoid rate limiting.
+                    await new Promise(resolve => setTimeout(resolve, 2000));
+                    if (replayEpoch !== offlineQueueReviewEpoch
+                        || confirmedScopeRevision !== characterScopeRevision
+                        || !targetIsCurrent(confirmedTarget)) {
+                        console.warn('[AutoPulse] Confirmed offline target changed during replay; stopping before model generation.');
+                        toastr.warning('角色或聊天窗口已经变化，剩余触发仍保留，请重新确认。', 'AutoPulse');
+                        break;
+                    }
+                    const pressureKey = getPressureEventKey(event);
+                    const replayIndex = replayPressureCounts.get(pressureKey) || 0;
+                    replayPressureCounts.set(pressureKey, replayIndex + 1);
+                    const basePressureLevel = Number.isFinite(Number(event.data?.pressureLevel))
+                        ? Number(event.data.pressureLevel)
+                        : 0;
+                    const replayPressureLevel = shouldSynthesizeOfflinePressure(
+                        event,
+                        groupedPressureLevels,
+                    )
+                        ? Math.min(
+                            settings.pressureMaxLevel || 4,
+                            basePressureLevel + replayIndex,
+                        )
+                        : basePressureLevel;
+                    const handled = await handleTrigger(prompt, source, {
+                        eventTimestamp: event.timestamp,
+                        eventId: getOfflineEventMarkerForTarget(event, confirmedTarget),
+                        eventIds: [event.id],
+                        eventFingerprints: makeOfflineEventFingerprintRecords([event]),
+                        pressureLevel: replayPressureLevel,
+                        suppressPressureEscalation: true,
+                        expectedTarget: confirmedTarget,
+                        expectedScopeRevision: confirmedScopeRevision,
+                    });
+                    if (!handled) {
+                        console.warn('[AutoPulse] Stopping confirmed offline replay after an unhandled event.');
+                        replayFailed = true;
+                        break;
+                    }
+                    generatedEventIds.push(event.id);
+                }
+            }
+
+            if (generatedEventIds.length > 0) {
+                const verified = await acknowledgeQueueEventsVerified(generatedEventIds);
+                workingQueue = await dropUnsafeLegacyOfflineEvents(verified.remaining);
+                completedEventIds.push(...generatedEventIds);
+                console.log(`[AutoPulse] Verified ${generatedEventIds.length} confirmed queued event acknowledgement(s)`);
+            } else {
+                workingQueue = await pluginRequest('/queue');
+                workingQueue = await dropUnsafeLegacyOfflineEvents(workingQueue);
+            }
+
+            applyOfflineQueueActionSnapshot(workingQueue, replayEpoch);
+            if (replayFailed) {
+                toastr.warning(
+                    '回归消息生成或保存失败，待处理触发已继续暂停。再次生成可能再次调用模型；也可以忽略或清空。',
+                    'AutoPulse',
+                );
+            }
+            return completedEventIds.length > 0;
+        } catch (error) {
+            const latestQueue = Array.isArray(error?.remainingQueue)
+                ? error.remainingQueue
+                : offlineQueueSnapshot;
+            applyOfflineQueueActionSnapshot(latestQueue, replayEpoch, error.message);
+            console.error('[AutoPulse] Failed to process confirmed offline queue:', error);
+            toastr.error(`待处理触发操作失败：${error.message}`, 'AutoPulse', { escapeHtml: true });
+            return false;
+        }
+    })();
+
+    try {
+        return await offlineQueueProcessingPromise;
+    } finally {
+        offlineQueueProcessingPromise = null;
+        offlineQueueProcessingAction = null;
+        if (!useFallbackMode
+            && offlineQueueReviewedEpoch !== offlineQueueReviewEpoch) {
+            await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        } else {
+            updateOfflineQueueUI(offlineQueueSnapshot);
+        }
+    }
+}
+
+async function ignoreCurrentOfflineQueue() {
+    const action = 'ignore';
+    if (offlineQueueProcessingPromise) {
+        if (offlineQueueProcessingAction === action) return offlineQueueProcessingPromise;
+        toastr.info('另一个待处理触发操作正在进行，请完成后再选择。', 'AutoPulse');
+        return false;
+    }
+    if (useFallbackMode || offlineQueueLiveConsumptionActive) return false;
+    if (offlineQueueReviewState !== 'review'
+        || offlineQueueReviewedEpoch !== offlineQueueReviewEpoch) {
+        await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        return false;
+    }
+
+    const expectedFingerprint = makeOfflineQueueFingerprint(offlineQueueSnapshot);
+    offlineQueueProcessingAction = action;
+    offlineQueueProcessingPromise = (async () => {
+        const confirmedTarget = captureCharacterTarget();
+        const confirmedScopeRevision = characterScopeRevision;
+        const reviewEpoch = offlineQueueReviewEpoch;
+        if (!confirmedTarget) {
+            offlineQueueReviewState = 'review';
+            updateOfflineQueueUI(offlineQueueSnapshot);
+            showOfflineQueueDecision(offlineQueueSnapshot);
+            toastr.warning('请先打开要忽略待处理触发的角色私聊。', 'AutoPulse');
+            return false;
         }
 
-        if (processedEventIds.length > 0) {
-            await acknowledgeQueueEvents(processedEventIds);
-            console.log(`[AutoPulse] Acknowledged ${processedEventIds.length} queued event(s)`);
+        offlineQueueReviewState = 'processing';
+        hideOfflineQueueDecision();
+        updateOfflineQueueUI(offlineQueueSnapshot);
+        try {
+            let queue = await pluginRequest('/queue');
+            queue = await dropUnsafeLegacyOfflineEvents(queue);
+            if (reviewEpoch !== offlineQueueReviewEpoch
+                || confirmedScopeRevision !== characterScopeRevision
+                || !targetIsCurrent(confirmedTarget)) {
+                applyOfflineQueueActionSnapshot(queue, reviewEpoch);
+                toastr.warning('当前角色或聊天窗口已经变化，未删除任何待处理触发。', 'AutoPulse');
+                return false;
+            }
+            if (makeOfflineQueueFingerprint(queue) !== expectedFingerprint) {
+                applyOfflineQueueActionSnapshot(queue, reviewEpoch);
+                toastr.warning('待处理触发的内容或数量已经变化，请重新确认要忽略的数量。', 'AutoPulse');
+                return false;
+            }
+
+            const targetEvents = queue.filter(event => (
+                ['timer_trigger', 'scheduled_task_trigger'].includes(event.type)
+                && eventTargetsCharacterKey(event, confirmedTarget.characterKey)
+            ));
+            const selection = validateOfflineQueueSelection(queue, targetEvents);
+            if (!selection.valid || selection.eventIds.length === 0) {
+                applyOfflineQueueActionSnapshot(queue, reviewEpoch);
+                toastr.warning(
+                    selection.eventIds.length === 0 && targetEvents.length === 0
+                        ? '当前角色没有可忽略的待处理触发。'
+                        : `${selection.reason}，已拒绝删除。`,
+                    'AutoPulse',
+                );
+                return false;
+            }
+
+            // Zero-token path: deleting the frozen ID set never calls a model or writes chat.
+            const verified = await acknowledgeQueueEventsVerified(selection.eventIds);
+            let remaining = verified.remaining;
+            remaining = await dropUnsafeLegacyOfflineEvents(remaining);
+            applyOfflineQueueActionSnapshot(remaining, reviewEpoch);
+            toastr.success(`已忽略 ${confirmedTarget.name} 的 ${selection.eventIds.length} 条待处理触发，未调用模型。`, 'AutoPulse');
+            return true;
+        } catch (error) {
+            const latestQueue = Array.isArray(error?.remainingQueue)
+                ? error.remainingQueue
+                : offlineQueueSnapshot;
+            applyOfflineQueueActionSnapshot(latestQueue, reviewEpoch, error.message);
+            toastr.error(`忽略当前角色失败：${error.message}`, 'AutoPulse', { escapeHtml: true });
+            return false;
         }
-    } catch (e) {
-        console.error('[AutoPulse] Failed to process offline queue:', e);
+    })();
+
+    try {
+        return await offlineQueueProcessingPromise;
+    } finally {
+        offlineQueueProcessingPromise = null;
+        offlineQueueProcessingAction = null;
+        if (!useFallbackMode
+            && offlineQueueReviewedEpoch !== offlineQueueReviewEpoch) {
+            await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        } else {
+            updateOfflineQueueUI(offlineQueueSnapshot);
+        }
     }
 }
 
@@ -2320,12 +3621,16 @@ function updateStatusUI(status) {
     if (status === 'connected') {
         dot.addClass('connected');
         text.text('已连接到服务端');
+        $('#autopulse_queue_manager').show();
     } else if (status === 'fallback') {
         dot.addClass('fallback');
         text.text('前端模式（未检测到 Server Plugin，关闭页面后定时器会停止）');
+        $('#autopulse_queue_manager').hide();
+        hideOfflineQueueDecision();
     } else {
         dot.addClass('disconnected');
         text.text('未连接到服务端 (请确保已启用 Server Plugin)');
+        $('#autopulse_queue_manager').hide();
     }
 }
 
@@ -2577,6 +3882,13 @@ async function initExtension() {
         const settingsHtml = await $.get(`scripts/extensions/third-party/${MODULE_NAME}/settings.html`);
         $('#extensions_settings').append(settingsHtml);
     }
+    // The Extensions drawer is normally hidden on the chat screen. Move the
+    // queue decision dialog under <body> so a backlog warning remains visible
+    // before the user opens settings.
+    const queueModalElement = document.querySelector('#autopulse_queue_modal');
+    if (queueModalElement && queueModalElement.parentElement !== document.body) {
+        document.body.appendChild(queueModalElement);
+    }
 
     // Bind UI events
     $('#autopulse_enabled').on('change', onEnabledChange);
@@ -2594,6 +3906,18 @@ async function initExtension() {
         $('#autopulse_onboarding').slideUp(160);
     });
     $('#autopulse_start_tour, #autopulse_restart_tour').on('click', () => startGuidedTour());
+    $('#autopulse_queue_manage').on('click', () => void openOfflineQueueManager());
+    $('#autopulse_queue_modal_close, #autopulse_queue_later').on('click', hideOfflineQueueDecision);
+    $('#autopulse_queue_clear_all').on('click', () => void clearOfflineQueue());
+    $('#autopulse_queue_merge_current').on(
+        'click',
+        () => void processOfflineQueue({ confirmed: true, mode: 'single' }),
+    );
+    $('#autopulse_queue_process_current').on(
+        'click',
+        () => void processOfflineQueue({ confirmed: true, mode: 'all' }),
+    );
+    $('#autopulse_queue_ignore_current').on('click', () => void ignoreCurrentOfflineQueue());
 
     // Pressure system UI events
     $('#autopulse_pressure_enabled').on('change', function () {
@@ -2815,8 +4139,11 @@ async function initExtension() {
         updateStatusUI('connected');
         console.log('[AutoPulse] Server Plugin detected, using server mode');
 
+        offlineQueueReviewState = 'unchecked';
+        offlineQueueReviewedEpoch = -1;
+        await ensureOfflineQueueReviewed({ showPrompt: true, forceRefresh: true });
+        registerOfflineQueueResumeListeners();
         startPolling();
-        setTimeout(() => processOfflineQueue(), 3000);
         loadTasksUI();
 
         await reconcileCurrentCharacterTimer(serverStatus);
@@ -2824,6 +4151,9 @@ async function initExtension() {
         // ─── Fallback Frontend Mode ───
         useFallbackMode = true;
         isConnected = false;
+        offlineQueueReviewState = 'ready';
+        offlineQueueSnapshot = [];
+        hideOfflineQueueDecision();
         updateStatusUI('fallback');
         const reason = serverAvailable
             ? '检测到旧版 Server Plugin（缺少角色独立计时 v3）'
@@ -2874,11 +4204,7 @@ async function initExtension() {
         const currentCharId = ctx.characterId;
         characterScopeRevision++;
         stopFallbackTimer();
-
-        if (currentCharId !== undefined && currentCharId !== null) {
-            // Attempt to process offline queue now that a chat is open
-            setTimeout(() => processOfflineQueue(), 1000);
-        }
+        void handleOfflineQueueChatChanged(ctx);
 
         // Jealousy Logic
         if (previousCharacterId !== null && previousCharacterId !== currentCharId) {
@@ -2918,9 +4244,7 @@ async function initExtension() {
     void processCharacterRenameMigrations();
 
     if (!getSettings().onboardingCompleted) {
-        setTimeout(() => {
-            if (!guidedTourState) startGuidedTour();
-        }, 700);
+        scheduleAutomaticGuidedTour();
     }
 
     console.log(`[AutoPulse] UI Extension initialized! (mode: ${useFallbackMode ? 'frontend' : 'server'})`);
@@ -3028,21 +4352,25 @@ function buildJealousyContext(characterId, isolatedRecentMessages = null) {
     const ctx = SillyTavern.getContext();
     const character = ctx.characters[characterId];
     const settings = getSettings();
-    const depth = settings.jealousyContextDepth ?? 10;
+    const depth = normalizeJealousyContextDepth(settings.jealousyContextDepth);
 
     // Only reuse chat history when we're still viewing this exact character.
     // Otherwise using ctx.chat would leak the current chat into another character's jealousy context.
     const recentMessages = Array.isArray(isolatedRecentMessages)
-        ? isolatedRecentMessages.slice(-depth)
+        ? takeRecentJealousyMessages(isolatedRecentMessages, depth)
         : String(ctx.characterId) === String(characterId)
-            ? (ctx.chat || [])
-            .filter(m => !m.is_system)
-            .slice(-depth)
+            ? takeRecentJealousyMessages(
+                (ctx.chat || []).filter(m => !m.is_system),
+                depth,
+            )
             .map(m => ({
                 role: m.is_user ? 'user' : 'assistant',
                 content: m.mes || '',
             }))
-            : (jealousyContextCache[getStableCharacterKey(character)] || []).slice(-depth);
+            : takeRecentJealousyMessages(
+                jealousyContextCache[getStableCharacterKey(character)],
+                depth,
+            );
 
     // Build system message with character persona
     const systemContent = [
@@ -3066,7 +4394,11 @@ async function loadIsolatedCharacterChat(characterId) {
     const character = ctx.characters?.[Number(characterId)];
     if (!character) throw new Error('Jealousy character no longer exists');
     const stableKey = getStableCharacterKey(character);
-    const depth = getSettings().jealousyContextDepth ?? 10;
+    const depth = normalizeJealousyContextDepth(getSettings().jealousyContextDepth);
+    if (depth === 0) {
+        jealousyContextCache[stableKey] = [];
+        return [];
+    }
     if (character.avatar && character.chat) {
         try {
             const response = await fetch('/api/chats/get', {
@@ -3082,9 +4414,10 @@ async function loadIsolatedCharacterChat(characterId) {
             if (response.ok) {
                 const chatData = await response.json();
                 if (Array.isArray(chatData)) {
-                    const recent = chatData
-                        .filter(message => typeof message?.mes === 'string' && !message.is_system)
-                        .slice(-depth)
+                    const recent = takeRecentJealousyMessages(
+                        chatData.filter(message => typeof message?.mes === 'string' && !message.is_system),
+                        depth,
+                    )
                         .map(message => ({
                             role: message.is_user ? 'user' : 'assistant',
                             content: message.mes,
@@ -3097,7 +4430,7 @@ async function loadIsolatedCharacterChat(characterId) {
             console.warn(`[AutoPulse] Could not read ${character.name}'s private chat; using isolated cache:`, error.message);
         }
     }
-    return (jealousyContextCache[stableKey] || []).slice(-depth);
+    return takeRecentJealousyMessages(jealousyContextCache[stableKey], depth);
 }
 
 async function buildIsolatedJealousyMessages(characterId, jealousyInstruction, useJailbreak, jailbreakText) {
@@ -3433,11 +4766,6 @@ function showJealousyPopup(name, avatarUrl, message) {
         document.body.appendChild(container);
     }
 
-    // Limit to 3 popups max
-    while (container.children.length >= 3) {
-        container.removeChild(container.firstChild);
-    }
-
     const popup = document.createElement('div');
     popup.className = 'autopulse-jealousy-popup';
     const safeName = String(name ?? '');
@@ -3448,12 +4776,11 @@ function showJealousyPopup(name, avatarUrl, message) {
     avatar.setAttribute('src', String(avatarUrl || '/favicon.ico'));
     avatar.setAttribute('alt', safeName);
     const nameElement = createTextElement('span', 'autopulse-jealousy-name', `${safeName} 💢`);
-    const closeButton = createTextElement('span', 'autopulse-jealousy-close fa-solid fa-xmark');
-    const body = createTextElement(
-        'div',
-        'autopulse-jealousy-body',
-        `${messageText.slice(0, 200)}${messageText.length > 200 ? '...' : ''}`,
-    );
+    const closeButton = createTextElement('button', 'autopulse-jealousy-close', '×');
+    closeButton.setAttribute('type', 'button');
+    closeButton.setAttribute('aria-label', `关闭 ${safeName} 的嫉妒消息`);
+    closeButton.setAttribute('title', '关闭');
+    const body = createTextElement('div', 'autopulse-jealousy-body', messageText);
     header.appendChild(avatar);
     header.appendChild(nameElement);
     header.appendChild(closeButton);
@@ -3462,17 +4789,13 @@ function showJealousyPopup(name, avatarUrl, message) {
 
     // Close button
     closeButton.addEventListener('click', () => {
+        if (popup.classList.contains('autopulse-jealousy-exit')) return;
         popup.classList.add('autopulse-jealousy-exit');
-        setTimeout(() => popup.remove(), 300);
+        setTimeout(() => {
+            popup.remove();
+            if (container.children.length === 0) container.remove();
+        }, 300);
     });
-
-    // Auto-dismiss after 15 seconds
-    setTimeout(() => {
-        if (popup.parentNode) {
-            popup.classList.add('autopulse-jealousy-exit');
-            setTimeout(() => popup.remove(), 300);
-        }
-    }, 15000);
 
     container.appendChild(popup);
 }
@@ -3781,6 +5104,7 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     captureCharacterTarget,
     targetIsCurrent,
     getSettings,
+    pluginRequest,
     registerContextEvent,
     getCharacterTimerConfig,
     updateCharacterTimerConfig,
@@ -3794,7 +5118,20 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     refreshCountdownFromServer,
     refreshTimerAfterUserMessage,
     eventTargetsCurrentCharacter,
+    eventTargetsCharacterKey,
     isUnsafeLegacyCharacterEvent,
+    summarizeOfflineQueue,
+    makeOfflineQueueFingerprint,
+    ensureOfflineQueueReviewed,
+    showOfflineQueueDecision,
+    hideOfflineQueueDecision,
+    openOfflineQueueManager,
+    clearOfflineQueue,
+    invalidateOfflineQueueReview,
+    handleOfflineQueueResume,
+    handleOfflineQueueChatChanged,
+    recordOfflineQueuePollTick,
+    pollForEvents,
     callGenerateQuietPrompt,
     isQuietPromptSignatureError,
     verifyPrivateChatPersistence,
@@ -3803,9 +5140,24 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     handleReturnReaction,
     computeCoachmarkPosition,
     findVisibleTourTarget,
+    findGuidedTourStepTarget,
+    isDrawerContentVisible,
+    isDrawerContentAnimating,
+    isExtensionsSettingsOpen,
+    isAutoPulseSettingsOpen,
+    isGuidedTourActionComplete,
+    isGuidedTourActionReadyToAdvance,
+    prepareGuidedTourStepSurface,
     ensureGuidedTourSurfaceVisible,
+    hasVisibleNativeBlockingPopup,
+    isAutomaticGuidedTourSurfaceReady,
+    tryStartAutomaticGuidedTour,
+    scheduleAutomaticGuidedTour,
+    guidedTourActions: GUIDED_TOUR_ACTIONS,
     guidedTourSteps: GUIDED_TOUR_STEPS,
     normalizeIndependentApiEndpoint,
+    normalizeJealousyContextDepth,
+    takeRecentJealousyMessages,
     getChatCompletionCandidates,
     getModelListCandidates,
     expandJealousyMacros,
@@ -3825,7 +5177,13 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     createJealousyCharacterChip,
     createJealousyRegexRuleRow,
     onAddTask,
+    summarizeOfflineQueue,
+    makeOfflineQueueFingerprint,
+    makeOfflineAggregateMarker,
+    getOfflineAggregatePressureLevel,
+    buildOfflineAggregatePrompt,
     processOfflineQueue,
+    ignoreCurrentOfflineQueue,
     clearReturnReactionState,
     scheduleReturnReaction,
     initExtensionOnce,
@@ -3872,7 +5230,18 @@ globalThis.__AutoPulseTestExports = Object.freeze({
             pendingReturnReaction,
             pendingReturnReactionTargetKey,
             returnReactionLevel,
+            offlineQueueReviewState,
+            offlineQueueSnapshot: structuredClone(offlineQueueSnapshot),
+            offlineQueueModalVisible,
+            offlineQueueReviewEpoch,
+            offlineQueueReviewedEpoch,
+            offlineQueueLastPollTickAt,
+            offlineQueueLiveConsumptionActive,
+            offlineQueueProcessingAction,
         };
+    },
+    __setOfflineQueueLastPollTickAt(value) {
+        offlineQueueLastPollTickAt = Number(value) || 0;
     },
     __resetState() {
         timerSyncQueues.clear();
@@ -3881,6 +5250,17 @@ globalThis.__AutoPulseTestExports = Object.freeze({
         nextTriggerTime = null;
         isGenerating = false;
         useFallbackMode = false;
+        offlineQueueReviewState = 'unchecked';
+        offlineQueueSnapshot = [];
+        offlineQueueReviewPromise = null;
+        offlineQueueProcessingPromise = null;
+        offlineQueueProcessingAction = null;
+        offlineQueueModalVisible = false;
+        pollForEventsPromise = null;
+        offlineQueueReviewEpoch = 0;
+        offlineQueueReviewedEpoch = -1;
+        offlineQueueLastPollTickAt = 0;
+        offlineQueueLiveConsumptionActive = false;
         clearReturnReactionState();
     },
 });
