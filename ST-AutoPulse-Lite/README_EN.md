@@ -1,4 +1,4 @@
-# ST-AutoPulse Lite 2.0.2
+# ST-AutoPulse Lite 2.0.3
 
 This patch retains numeric selections for review. Reselect characters manually. Jealousy requires `generateRaw` and sends only the original card persona and instruction. Lite has no independent API or server queue.
 

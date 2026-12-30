@@ -1,6 +1,6 @@
-# ST-AutoPulse 2.3.0
+# ST-AutoPulse 2.3.1
 
-**维护补丁（尚未发布）** · [手机安装、按角色绑定酒馆连接、可选后端脚本和保存故障排查](docs/MOBILE_CN.md)。新版酒馆可只装网页扩展。关闭网页后继续计时和持久队列仍需后端。
+**2.3.1 安装与升级** · [手机安装、按角色绑定酒馆连接、可选后端脚本和保存故障排查](docs/MOBILE_CN.md)。新版酒馆可只装网页扩展。关闭网页后继续计时和持久队列仍需后端。
 
 [English](README_EN.md) · [零基础图解指引](docs/QUICKSTART_CN.md) · [2.2.0 历史审计记录](docs/AUDIT_REPORT_CN.md)
 
@@ -27,13 +27,17 @@
 https://github.com/NANA3333333/ST-AutoPulse
 ```
 
+已安装用户可在酒馆扩展管理中更新并刷新，确认版本为 2.3.1。网页更新只更新前端。使用后端的用户请停服后按[安装指南](docs/MOBILE_CN.md)同步更新插件并重启。
+
+在 SillyTavern 1.20.2 的手机尺寸 Chromium 中验证过前端模式与后端保存，未在实体手机、Termux 或 Windows PowerShell 上实测。
+
 也可以把仓库文件复制到：
 
 ```text
 SillyTavern/public/scripts/extensions/third-party/ST-AutoPulse/
 ```
 
-### 2. 安装 Server Plugin（推荐）
+### 2. 安装 Server Plugin（可选）
 
 内置安装器只安装前端。若要绿灯后台模式，还要：
 
@@ -139,7 +143,7 @@ Extensions / 扩展设置 → ST-AutoPulse → 离线待处理触发
 
 ## 测试状态
 
-### 2.3.0 当前源码与实机验证
+### 2.3.0 历史验证记录
 
 当前导览路径固定为：
 
@@ -174,7 +178,7 @@ Extensions / 扩展设置
 - [`docs/test-data/autopulse-2.3.0-live-ui-replay.json`](docs/test-data/autopulse-2.3.0-live-ui-replay.json)：当前 2.3.0 源码的 14 张私聊、任务、压力、回归、嫉妒、Slash 与群聊边界截图，含路由和卡片计数证据。
 - [`docs/test-data/autopulse-2.2.2-validation.json`](docs/test-data/autopulse-2.2.2-validation.json)：上一版付费调用门禁的历史报告。
 
-#### 2.3.0 当前源码全功能实机图册
+#### 2.3.0 历史截图
 
 以下 `20–33` 截图在 SillyTavern `1.18.0` 中安装本仓库当前 `2.3.0` 前端与 Server Plugin 后实际点击拍摄。两名角色、计时器、一次性任务、压力、回归、嫉妒通知、Slash 命令和群聊拒绝都走当前源码路径。
 

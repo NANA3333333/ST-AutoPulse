@@ -1,4 +1,4 @@
-# ST-AutoPulse Lite 2.0.2
+# ST-AutoPulse Lite 2.0.3
 
 维护补丁保留旧数字白名单待确认，请手动重选角色。嫉妒功能需要酒馆提供 `generateRaw`，只发送原角色人设和指令。没有后端队列或独立 API。
 

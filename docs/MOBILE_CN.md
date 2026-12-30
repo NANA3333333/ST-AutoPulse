@@ -1,10 +1,12 @@
 # 手机安装与角色连接
 
-本页针对 2.3.0 之后的维护补丁。补丁合入前，公开仓库默认分支仍是原版。要试用补丁，请在独立副本应用补丁后，把同一份代码中的 `index.js`、`manifest.json`、`settings.html`、`style.css` 和 `poll-worker.js` 放进空的 `public/scripts/extensions/third-party/ST-AutoPulse/`。手工复制的目录没有 Git 更新能力，建议在测试副本把 manifest 的 `auto_update` 设为 `false`。不要同时安装两个主版或同时启用 Lite。
+适用于 ST-AutoPulse 2.3.1。已安装的用户可在酒馆扩展管理中更新并刷新，确认版本为 2.3.1。手工复制的目录需要手动更新。使用后端的用户还需同步更新后端并重启酒馆。不要同时安装两个主版或同时启用 Lite。
+
+本版在 SillyTavern 1.20.2 的手机尺寸 Chromium 中测试过，尚未在实体手机、Termux 或 Windows PowerShell 上实测。
 
 ## 只用网页
 
-代码合入后，在酒馆的「扩展 → 安装扩展」粘贴 `https://github.com/NANA3333333/ST-AutoPulse`，刷新，打开角色私聊，再展开「扩展设置 → ST-AutoPulse」。普通主动消息沿用主连接。黄色表示当前页面计时，锁屏、休眠或关闭网页后不能保证继续。需要定时任务、多角色后台计时或持久队列时再装后端。
+在酒馆的「扩展 → 安装扩展」粘贴 `https://github.com/NANA3333333/ST-AutoPulse`，刷新，打开角色私聊，再展开「扩展设置 → ST-AutoPulse」。普通主动消息沿用主连接。黄色表示当前页面计时，锁屏、休眠或关闭网页后不能保证继续。需要定时任务、多角色后台计时或持久队列时再装后端。
 
 **单独选择嫉妒消息的连接**。在角色旁点齿轮，选「角色连接」，保存。以下两项由新版酒馆提供，扩展只保存绑定及非密钥参数，不切换主连接，无需开启 `allowKeysExposure`。
 

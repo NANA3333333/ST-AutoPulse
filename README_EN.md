@@ -1,6 +1,6 @@
-# ST-AutoPulse 2.3.0
+# ST-AutoPulse 2.3.1
 
-**Unreleased maintenance patch.** On SillyTavern 1.20.2 the web extension can use the main connection, a saved Connection Profile per character, or a host key managed by SillyTavern. Use separate complete profiles with explicit secret references for different keys on one host. In the jealousy gear menu, select a profile or choose host mode, enter an HTTPS endpoint, manage its key in SillyTavern and enter the model name. No key exposure setting is required. Unbinding restores the previous backend configuration or main API. Numeric records are retained for manual review. Direct endpoints use Chat Completions only. A 90-second timeout does not guarantee cancellation of billing.
+**2.3.1 setup and updates.** On SillyTavern 1.20.2 the web extension can use the main connection, a saved Connection Profile per character, or a host key managed by SillyTavern. Use separate complete profiles with explicit secret references for different keys on one host. In the jealousy gear menu, select a profile or choose host mode, enter an HTTPS endpoint, manage its key in SillyTavern and enter the model name. No key exposure setting is required. Unbinding restores the previous backend configuration or main API. Numeric records are retained for manual review. Direct endpoints use Chat Completions only. A 90-second timeout does not guarantee cancellation of billing.
 
 Background timers and durable queues still require the server plugin. On a trusted single-user instance, stop SillyTavern and run `sh install.sh /path/to/SillyTavern` or `.\install.ps1 -Root 'D:\SillyTavern'` from the reviewed checkout (from the extension directory if already installed). Inspect all server plugins before typing YES. The installer backs up config.yaml before enabling plugins. Restart the server and refresh the page. See the [mobile guide in Chinese](docs/MOBILE_CN.md).
 
@@ -27,7 +27,11 @@ Install the frontend from SillyTavern’s `Extensions → Install Extension` scr
 https://github.com/NANA3333333/ST-AutoPulse
 ```
 
-For persistent green/server mode:
+Existing users can update the extension in SillyTavern, refresh and check for 2.3.1. Web updates cover only the frontend. Update the optional server plugin separately from the same checkout and restart SillyTavern.
+
+Tested frontend mode and backend saves in mobile-sized Chromium on SillyTavern 1.20.2. Physical phones, Termux and Windows PowerShell remain untested.
+
+For optional persistent server mode:
 
 > **Trusted single-user instances only:** multiple visitors share plugin data and independent jealousy API configurations. Do not install or enable the Server Plugin on a shared multi-user SillyTavern instance.
 
@@ -102,7 +106,7 @@ This is intentional in 2.2.2 and Lite 2.0.2. While the page remains open, the me
 
 ## Validation status and current scope check
 
-### Current 2.3.0 source and live UI validation
+### Historical 2.3.0 validation
 
 The current route is:
 
