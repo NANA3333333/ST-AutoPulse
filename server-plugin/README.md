@@ -146,7 +146,7 @@ Scheduled-task events use a durable, idempotent outbox.
   the client into one model call; scheduled-task triggers remain separate.
 - `jealousy-configs/` — hashed, bounded per-character filenames.
 
-JSON updates use a temporary file and atomic rename. Malformed JSON is preserved
+JSON updates use a temporary file and atomic rename. Malformed queue JSON or an invalid queue structure blocks queue operations and leaves the file in place. Stop the server, back up the file and repair or restore it before resuming. Malformed data.json is preserved
 next to the original path as `*.corrupt-<timestamp>` before an empty structure
 is recovered. Other read/write errors are surfaced and never treated as an
 empty file to overwrite.

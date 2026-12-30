@@ -41,6 +41,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     jealousyDelayMin: 30,
     jealousyDelayMax: 120,
     jealousyCharacters: [],
+    jealousyBindings: {},
     jealousyPrompt: '',
     jealousyContextDepth: 10,
     jealousyRegexEnabled: true,
@@ -130,7 +131,7 @@ let pendingReturnReactionTargetKey = null;
 let returnReactionTimeout = null;
 
 // Jealousy system state
-let previousCharacterId = null;
+let lastPrivateCharacterKey = null;
 let jealousyTimeout = null;
 
 /** @type {Object<string, object>} Cached per-character jealousy API configs */
@@ -258,8 +259,8 @@ function migrateJealousyCharacterSelection(settings = getSettings(), ctx = Silly
         const value = String(rawValue);
         let stableKey = value;
         if (/^\d+$/.test(value)) {
-            const character = ctx.characters?.[Number(value)];
-            stableKey = character ? getStableCharacterKey(character) : '';
+            settings.pendingJealousyIndexes = [...new Set([...(settings.pendingJealousyIndexes || []), value])];
+            stableKey = '';
             changed = true;
         }
         if (stableKey && !migrated.includes(stableKey)) migrated.push(stableKey);
@@ -291,27 +292,13 @@ function resolveJealousyConfigKey(characterIdOrKey, ctx = SillyTavern.getContext
     return null;
 }
 
-function migrateJealousyConfigMap(configs = {}, ctx = SillyTavern.getContext()) {
-    const migrated = {};
-    const legacyMigrations = [];
-    // Stable records always win over legacy numeric aliases.
-    for (const [key, config] of Object.entries(configs || {})) {
-        if (isStableCharacterKey(key)) migrated[key] = config;
-    }
-    for (const [key, config] of Object.entries(configs || {})) {
-        if (!/^\d+$/.test(key)) continue;
-        const stableKey = resolveJealousyConfigKey(key, ctx);
-        if (!stableKey) continue;
-        const stableConfigExists = Object.hasOwn(migrated, stableKey);
-        if (!stableConfigExists) migrated[stableKey] = config;
-        legacyMigrations.push({
-            legacyKey: key,
-            stableKey,
-            config,
-            promote: !stableConfigExists,
-        });
-    }
-    return { configs: migrated, legacyMigrations };
+// Numeric filenames contain no proof of ownership. Leave them on disk.
+function migrateJealousyConfigMap(configs = {}) {
+    const entries = Object.entries(configs);
+    return {
+        configs: Object.fromEntries(entries.filter(([key]) => isStableCharacterKey(key))),
+        pendingIndexes: Object.keys(configs).filter(key => /^\d+$/.test(key)),
+    };
 }
 
 function avatarCharacterKey(avatar) {
@@ -369,6 +356,11 @@ function queueCharacterRenameMigration(oldAvatar, newAvatar) {
         delete jealousyContextCache[oldKey];
     }
 
+    const bindings = settings.jealousyBindings;
+    if (bindings?.[oldKey] && !bindings[newKey]) {
+        bindings[newKey] = bindings[oldKey];
+        delete bindings[oldKey];
+    }
     const jealousyNewWins = Object.hasOwn(jealousyCharConfigs, newKey);
     if (jealousyCharConfigs[oldKey] && !jealousyNewWins) {
         jealousyCharConfigs[newKey] = { ...jealousyCharConfigs[oldKey] };
@@ -1279,32 +1271,13 @@ function normalizeIndependentApiEndpoint(endpoint) {
 
 function getChatCompletionCandidates(endpoint) {
     const raw = String(endpoint || '').trim();
-    if (!raw) {
-        return [];
+    if (/\/responses\/*(?:[?#]|$)/i.test(raw)) {
+        throw new Error('不支持 /responses，请使用 /chat/completions');
     }
-
-    if (/\/(chat\/completions|responses)\/*$/i.test(raw)) {
-        return [raw];
-    }
-
-    const stripped = raw.replace(/\/+$/, '');
-    const candidates = [];
-
-    if (/\/models\/*$/i.test(stripped)) {
-        const base = stripped.replace(/\/models\/*$/i, '');
-        candidates.push(`${base}/chat/completions`);
-        candidates.push(`${base}/responses`);
-    } else if (/\/v\d+$/i.test(stripped)) {
-        candidates.push(`${stripped}/chat/completions`);
-        candidates.push(`${stripped}/responses`);
-    } else {
-        candidates.push(`${stripped}/v1/chat/completions`);
-        candidates.push(`${stripped}/v1/responses`);
-        candidates.push(`${stripped}/chat/completions`);
-        candidates.push(`${stripped}/responses`);
-    }
-
-    return [...new Set(candidates)];
+    if (!raw) return [];
+    return [/\/models\/*$/i.test(raw)
+        ? raw.replace(/\/models\/*$/i, '/chat/completions')
+        : normalizeIndependentApiEndpoint(raw)];
 }
 
 function getModelListCandidates(endpoint) {
@@ -1369,6 +1342,7 @@ async function fetchIndependentApiModels(rawEndpoint, apiKey) {
         try {
             const response = await fetch(candidate, {
                 method: 'GET',
+                signal: globalThis.AbortSignal?.timeout?.(20000),
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${apiKey}`,
@@ -1376,8 +1350,7 @@ async function fetchIndependentApiModels(rawEndpoint, apiKey) {
             });
 
             if (!response.ok) {
-                const errText = await response.text().catch(() => response.statusText || 'Unknown error');
-                throw new Error(`${response.status} ${errText.substring(0, 160)}`);
+                throw new Error(`HTTP ${response.status}`);
             }
 
             const data = await response.json();
@@ -1396,12 +1369,47 @@ async function fetchIndependentApiModels(rawEndpoint, apiKey) {
                 endpoint: candidate,
             };
         } catch (error) {
-            lastError = `${candidate}: ${error.message}`;
+            lastError = /^HTTP \d+$/.test(error.message) ? error.message : '无法读取模型列表，请检查地址及授权';
         }
     }
 
     throw new Error(lastError);
 }
+
+function validPluginPayload(endpoint, method, data) {
+    const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const events = value => Array.isArray(value) && value.every(event =>
+        record(event) && typeof event.type === 'string' && event.type.trim() && record(event.data)
+        && (event.data.characterKey == null || typeof event.data.characterKey === 'string')
+        && (event.data.prompt == null || typeof event.data.prompt === 'string'));
+    if (endpoint === '/queue' && method === 'GET') return events(data);
+    if (!record(data)) return false;
+    if (endpoint === '/pending') return events(data.events)
+        && data.events.every(event => typeof event.id === 'string' && event.id.trim()
+            && ['timer_trigger', 'scheduled_task_trigger'].includes(event.type)
+            && Number.isFinite(event.timestamp))
+        && new Set(data.events.map(event => event.id)).size === data.events.length;
+    if (endpoint === '/status') return serverSupportsCharacterTimers(data) && !data.queueError
+        && (!Object.hasOwn(data, 'queueSize') || (Number.isSafeInteger(data.queueSize) && data.queueSize >= 0));
+    if (endpoint === '/tasks' && method === 'GET') return Object.values(data).every(record);
+    if (data.success !== true) return false;
+    if (endpoint === '/queue' || endpoint === '/queue/ack') {
+        return Number.isSafeInteger(data.removed) && data.removed >= 0
+            && (endpoint !== '/queue' || data.queueSize === 0);
+    }
+    if (endpoint === '/jealousy-configs') return record(data.configs) && Object.values(data.configs).every(record);
+    if (endpoint === '/character-identities/migrate') return record(data.migrated);
+    if (endpoint === '/jealousy-config/migrate') return typeof data.exists === 'boolean'
+        && (!data.exists || record(data.config));
+    if (endpoint === '/tasks') return record(data.task) && typeof data.taskId === 'string';
+    if (endpoint === '/timers' || (method === 'POST' && endpoint.startsWith('/timers/'))) return record(data.timer);
+    if (method === 'DELETE' && /^\/(tasks|timers)\//.test(endpoint)) return typeof data.removed === 'boolean';
+    return true;
+}
+
+class PluginResponseError extends Error {}
+
+let serverStatusFailed = false;
 
 /**
  * Make an API request to the server plugin.
@@ -1422,21 +1430,37 @@ async function pluginRequest(endpoint, method = 'GET', body = null) {
     }
     try {
         const response = await fetch(`${API_BASE}${endpoint}`, options);
+        const status = response.status;
+        const invalid = '请检查 AutoPulse 后端是否已安装、启用且版本匹配，然后重启酒馆';
+        if (!response.ok || status !== 200 || response.redirected) {
+            const hint = status === 403 ? '权限或会话失效，请刷新酒馆并检查访问权限' : invalid;
+            throw Object.assign(new PluginResponseError(`HTTP ${status}，${hint}`), { status });
+        }
+        const contentType = response.headers?.get?.('content-type');
+        if (contentType && !/^application\/(?:[\w.+-]+\+)?json(?:;|$)/i.test(contentType)) {
+            throw new PluginResponseError(`响应无效，${invalid}`);
+        }
         const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-            const error = new Error(payload?.error || `Plugin request failed: ${response.status} ${response.statusText}`);
-            error.status = response.status;
-            error.payload = payload;
-            throw error;
+        if (!validPluginPayload(endpoint, method, payload)) {
+            const legacy = endpoint === '/status' && Number.isInteger(payload?.apiVersion)
+                && payload.apiVersion > 0 && payload.apiVersion < CLIENT_API_VERSION;
+            throw Object.assign(new PluginResponseError(`响应无效，${invalid}`), { legacy });
         }
         return payload;
     } catch (error) {
+        if (endpoint === '/status' && !useFallbackMode) {
+            serverStatusFailed = true;
+            invalidateOfflineQueueReview('server-status-failed');
+            isConnected = false;
+            updateStatusUI('disconnected');
+        }
         if (controller?.signal?.aborted) {
             const timeoutError = new Error(`Plugin request timed out after ${PLUGIN_REQUEST_TIMEOUT_MS / 1000}s`);
             timeoutError.code = 'AUTOPULSE_PLUGIN_TIMEOUT';
             throw timeoutError;
         }
-        throw error;
+        if (error instanceof PluginResponseError) throw error;
+        throw new Error('AutoPulse 后端连接失败，请检查网络和插件安装');
     } finally {
         if (timeoutId) clearTimeout(timeoutId);
     }
@@ -1730,7 +1754,7 @@ function hideOfflineQueueDecision() {
 }
 
 function canAutoConsumeQueueEvents() {
-    return offlineQueueReviewState === 'ready'
+    return !serverStatusFailed && offlineQueueReviewState === 'ready'
         && offlineQueueReviewedEpoch === offlineQueueReviewEpoch
         && !offlineQueueReviewPromise
         && !offlineQueueProcessingPromise
@@ -1752,6 +1776,7 @@ function showOfflineQueueDecision(queue = offlineQueueSnapshot) {
 
 async function ensureOfflineQueueReviewed({ showPrompt = true, forceRefresh = false } = {}) {
     if (useFallbackMode) return true;
+    if (serverStatusFailed) return false;
     if (offlineQueueReviewState === 'processing' || offlineQueueProcessingPromise) return false;
     if (!forceRefresh
         && offlineQueueReviewState === 'ready'
@@ -1765,6 +1790,7 @@ async function ensureOfflineQueueReviewed({ showPrompt = true, forceRefresh = fa
     }
     if (offlineQueueReviewPromise) return offlineQueueReviewPromise;
 
+    let reviewError = '';
     offlineQueueReviewPromise = (async () => {
         while (true) {
             const reviewEpoch = offlineQueueReviewEpoch;
@@ -1797,7 +1823,7 @@ async function ensureOfflineQueueReviewed({ showPrompt = true, forceRefresh = fa
                 }
                 offlineQueueReviewedEpoch = -1;
                 offlineQueueReviewState = 'unchecked';
-                updateOfflineQueueUI(offlineQueueSnapshot, error.message);
+                reviewError = error.message;
                 console.error('[AutoPulse] Failed to inspect offline queue:', error);
                 return false;
             }
@@ -1807,7 +1833,7 @@ async function ensureOfflineQueueReviewed({ showPrompt = true, forceRefresh = fa
         return await offlineQueueReviewPromise;
     } finally {
         offlineQueueReviewPromise = null;
-        updateOfflineQueueUI(offlineQueueSnapshot);
+        updateOfflineQueueUI(offlineQueueSnapshot, reviewError);
     }
 }
 
@@ -1951,9 +1977,6 @@ function startPolling() {
     stopPolling();
     offlineQueueLastPollTickAt = Date.now();
 
-    // Initial connection check
-    checkServerConnection();
-
     // Try Web Worker first
     try {
         const workerUrl = new URL(`scripts/extensions/third-party/${MODULE_NAME}/poll-worker.js`, window.location.origin);
@@ -2011,18 +2034,14 @@ function stopPolling() {
 async function checkServerConnection() {
     try {
         await pluginRequest('/status');
+        serverStatusFailed = false;
         if (!isConnected) {
             isConnected = true;
             updateStatusUI('connected');
-            console.log('[AutoPulse] Server plugin connected');
         }
-    } catch (e) {
-        if (isConnected) {
-            isConnected = false;
-            invalidateOfflineQueueReview('server-status-failed');
-            updateStatusUI('disconnected');
-            console.warn('[AutoPulse] Server plugin disconnected');
-        }
+        return true;
+    } catch {
+        return false;
     }
 }
 
@@ -2034,6 +2053,8 @@ async function pollForEvents() {
     if (pollForEventsPromise) return pollForEventsPromise;
     pollForEventsPromise = (async () => {
         try {
+            if (useFallbackMode) return;
+            if (serverStatusFailed && !await checkServerConnection()) return;
             // Fail closed: no /pending read or model call is allowed until the
             // server's pre-existing durable queue has been inspected.
             if (!await ensureOfflineQueueReviewed({ showPrompt: true })) {
@@ -2153,6 +2174,7 @@ async function pollForEvents() {
             // leave a previously reviewed "ready" gate open and treat events
             // accumulated during the outage as live on reconnect.
             if (!useFallbackMode) {
+                serverStatusFailed = true;
                 invalidateOfflineQueueReview('polling-failed');
             }
             if (isConnected) {
@@ -2290,6 +2312,7 @@ async function persistCharacterMessage(target, message, persistenceMarker) {
  * @param {{eventTimestamp?: number, eventId?: string, eventIds?: string[], eventFingerprints?: Array<{id: string, fingerprint: string}>, pressureLevel?: number, suppressPressureEscalation?: boolean, expectedTarget?: object, expectedScopeRevision?: number}} options
  */
 async function handleTrigger(customPrompt, source = '自动消息', options = {}) {
+    if (serverStatusFailed && options.eventId) return false;
     if (isGenerating) {
         console.log('[AutoPulse] Already generating, skipping trigger');
         return false;
@@ -2738,7 +2761,8 @@ function buildOfflineAggregatePrompt(events, target) {
 }
 
 async function dropUnsafeLegacyOfflineEvents(queue) {
-    const events = Array.isArray(queue) ? queue : [];
+    if (!Array.isArray(queue)) throw new Error('队列格式错误');
+    const events = queue;
     const idCounts = getOfflineQueueEventIdCounts(events);
     const unsafeIds = events
         .filter(isUnsafeLegacyCharacterEvent)
@@ -2758,7 +2782,7 @@ async function dropUnsafeLegacyOfflineEvents(queue) {
 
 function applyOfflineQueueActionSnapshot(queue, actionEpoch, errorMessage = '') {
     offlineQueueSnapshot = Array.isArray(queue) ? queue : [];
-    if (actionEpoch === offlineQueueReviewEpoch) {
+    if (actionEpoch === offlineQueueReviewEpoch && !(errorMessage && !offlineQueueSnapshot.length)) {
         offlineQueueReviewedEpoch = actionEpoch;
         offlineQueueReviewState = offlineQueueSnapshot.length === 0 ? 'ready' : 'review';
     } else {
@@ -2774,6 +2798,7 @@ function applyOfflineQueueActionSnapshot(queue, actionEpoch, errorMessage = '') 
 }
 
 async function processOfflineQueue(options = {}) {
+    if (serverStatusFailed || useFallbackMode) return false;
     if (options.confirmed !== true) {
         return ensureOfflineQueueReviewed({ showPrompt: true });
     }
@@ -3121,7 +3146,7 @@ async function ignoreCurrentOfflineQueue() {
 // ─── Timer Management ────────────────────────────────────────────────
 
 function serverSupportsCharacterTimers(status) {
-    return Number(status?.apiVersion || 0) >= CLIENT_API_VERSION
+    return Number.isInteger(status?.apiVersion) && status.apiVersion >= CLIENT_API_VERSION
         && Array.isArray(status?.capabilities)
         && status.capabilities.includes(CHARACTER_TIMER_CAPABILITY);
 }
@@ -3984,6 +4009,16 @@ async function initExtension() {
     });
 
     // Jealousy API config modal
+    $('#autopulse_route').on('change', updateBindingFields);
+    $('#autopulse_modal_api_endpoint').on('input', updateBindingFields);
+    $('#autopulse_unbind').on('click', () => {
+        const key = $('#autopulse_modal_char_id').val();
+        delete getSettings().jealousyBindings[key];
+        saveSettings();
+        updateJealousyCharPicker();
+        $('#autopulse_jealousy_api_modal').hide();
+        toastr.info('已解除绑定，将恢复原后端配置或主 API', 'AutoPulse');
+    });
     $('#autopulse_modal_close').on('click', () => $('#autopulse_jealousy_api_modal').hide());
     $('#autopulse_jealousy_api_modal').on('click', function (e) {
         if (e.target === this) $(this).hide(); // Close on overlay click
@@ -3999,6 +4034,7 @@ async function initExtension() {
         const apiKey = $('#autopulse_modal_api_key').val().trim();
         const selectedModel = $('#autopulse_modal_model_name').val().trim();
 
+        if ($('#autopulse_route').val() !== 'legacy') return;
         if (!rawEndpoint || !apiKey) {
             toastr.warning('Please fill API Endpoint and API Key first', 'AutoPulse');
             return;
@@ -4007,11 +4043,11 @@ async function initExtension() {
         setModelFetchState({ loading: true, hint: 'Loading available models...' });
 
         try {
-            const { models, endpoint } = await fetchIndependentApiModels(rawEndpoint, apiKey);
+            const { models } = await fetchIndependentApiModels(rawEndpoint, apiKey);
             renderModelOptions(models, selectedModel);
             setModelFetchState({
                 loading: false,
-                hint: `Loaded ${models.length} models from ${endpoint}`,
+                hint: `Loaded ${models.length} models`,
             });
             toastr.success(`Loaded ${models.length} models`, 'AutoPulse');
         } catch (error) {
@@ -4026,8 +4062,15 @@ async function initExtension() {
     });
     $('#autopulse_modal_save').on('click', async () => {
         const charId = $('#autopulse_modal_char_id').val();
-        const rawEndpoint = $('#autopulse_modal_api_endpoint').val().trim();
-        const normalizedEndpoint = normalizeIndependentApiEndpoint(rawEndpoint);
+        const route = $('#autopulse_route').val();
+        const rawEndpoint = route.startsWith('profile:') ? '' : $('#autopulse_modal_api_endpoint').val().trim();
+        let normalizedEndpoint;
+        try {
+            [normalizedEndpoint] = getChatCompletionCandidates(rawEndpoint);
+        } catch (error) {
+            toastr.warning(error.message, 'AutoPulse');
+            return;
+        }
         const config = {
             apiEndpoint: normalizedEndpoint,
             apiKey: $('#autopulse_modal_api_key').val().trim(),
@@ -4035,16 +4078,30 @@ async function initExtension() {
             maxTokens: parseInt($('#autopulse_modal_max_tokens').val()) || 150,
             temperature: parseFloat($('#autopulse_modal_temperature').val()) ?? 0.9,
         };
+        if (route !== 'legacy') {
+            try {
+                bindJealousyRoute(charId, route, config);
+            } catch {
+                toastr.warning('请检查连接配置，或填写 HTTPS 地址并用酒馆管理密钥', 'AutoPulse');
+                return;
+            }
+            updateJealousyCharPicker();
+            $('#autopulse_jealousy_api_modal').hide();
+            toastr.success('已绑定酒馆连接，旧配置保留', 'AutoPulse');
+            return;
+        }
         if (!config.apiEndpoint || !config.apiKey) {
             toastr.warning('请填写 API Endpoint 和 API Key', 'AutoPulse');
             return;
         }
         if (rawEndpoint !== normalizedEndpoint) {
             $('#autopulse_modal_api_endpoint').val(normalizedEndpoint);
-            toastr.info(`Auto-completed endpoint: ${normalizedEndpoint}`, 'AutoPulse', { escapeHtml: true });
+            toastr.info('已补全 Chat Completions 地址', 'AutoPulse', { escapeHtml: true });
         }
         const result = await saveJealousyCharConfig(charId, config);
         if (result.success) {
+            delete getSettings().jealousyBindings[charId];
+            saveSettings();
             toastr.success('API配置已保存', 'AutoPulse');
             updateJealousyCharPicker();
             $('#autopulse_jealousy_api_modal').hide();
@@ -4056,9 +4113,11 @@ async function initExtension() {
         const charId = $('#autopulse_modal_char_id').val();
         const result = await deleteJealousyCharConfig(charId);
         if (result.success) {
-            toastr.success('API配置已删除，将使用酒馆主API', 'AutoPulse');
+            toastr.success('后端配置已删除', 'AutoPulse');
             updateJealousyCharPicker();
             $('#autopulse_jealousy_api_modal').hide();
+        } else {
+            toastr.error(result.error, 'AutoPulse', { escapeHtml: true });
         }
     });
 
@@ -4123,17 +4182,19 @@ async function initExtension() {
     loadSettingsUI();
 
     // Try to connect to server plugin, fall back to frontend mode
-    let serverAvailable = false;
+    let fallbackReason = '';
     let serverStatus = null;
     try {
         serverStatus = await pluginRequest('/status');
-        serverAvailable = true;
     } catch (e) {
-        serverAvailable = false;
+        if (e.status === 404) fallbackReason = '未检测到 Server Plugin';
+        else if (e.legacy) fallbackReason = '检测到旧版 Server Plugin，请同步升级';
+        else toastr.warning(e.message, 'AutoPulse', { escapeHtml: true });
     }
 
-    if (serverAvailable && serverSupportsCharacterTimers(serverStatus)) {
+    if (serverStatus) {
         // ─── Server Mode ───
+        serverStatusFailed = false;
         useFallbackMode = false;
         isConnected = true;
         updateStatusUI('connected');
@@ -4147,6 +4208,10 @@ async function initExtension() {
         loadTasksUI();
 
         await reconcileCurrentCharacterTimer(serverStatus);
+    } else if (!fallbackReason) {
+        // A broken backend may still have active timers. Avoid a second local timer.
+        registerOfflineQueueResumeListeners();
+        startPolling();
     } else {
         // ─── Fallback Frontend Mode ───
         useFallbackMode = true;
@@ -4155,9 +4220,7 @@ async function initExtension() {
         offlineQueueSnapshot = [];
         hideOfflineQueueDecision();
         updateStatusUI('fallback');
-        const reason = serverAvailable
-            ? '检测到旧版 Server Plugin（缺少角色独立计时 v3）'
-            : '未检测到 Server Plugin';
+        const reason = fallbackReason;
         console.log(`[AutoPulse] ${reason}, using frontend fallback mode`);
         toastr.info(`${reason}，已切换到前端模式。关闭页面后定时器会停止。`, 'AutoPulse', { timeOut: 5000, escapeHtml: true });
 
@@ -4201,21 +4264,16 @@ async function initExtension() {
     // Listen for chat changes — jealousy system + timer update
     ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, async () => {
         const ctx = SillyTavern.getContext();
-        const currentCharId = ctx.characterId;
         characterScopeRevision++;
         stopFallbackTimer();
         void handleOfflineQueueChatChanged(ctx);
 
-        // Jealousy Logic
-        if (previousCharacterId !== null && previousCharacterId !== currentCharId) {
-            tryTriggerJealousy(previousCharacterId);
+        const currentKey = getCharacterDescriptor(ctx)?.characterKey ?? null;
+        if (lastPrivateCharacterKey && lastPrivateCharacterKey !== currentKey) {
+            const previousId = findCharacterIdByStableKey(lastPrivateCharacterKey, ctx);
+            if (previousId !== null) tryTriggerJealousy(previousId);
         }
-
-        if (currentCharId !== undefined && currentCharId !== null) {
-            previousCharacterId = currentCharId;
-        } else {
-            previousCharacterId = null;
-        }
+        lastPrivateCharacterKey = currentKey;
 
         // Reset pressure when switching chats
         pressureLevel = 0;
@@ -4238,7 +4296,7 @@ async function initExtension() {
 
     // Handle initial chat selection
     if (hasActiveCharacter(ctx)) {
-        previousCharacterId = ctx.characterId;
+        lastPrivateCharacterKey = getCharacterDescriptor(ctx)?.characterKey ?? null;
         snapshotCurrentCharacterContext(ctx);
     }
     void processCharacterRenameMigrations();
@@ -4400,9 +4458,10 @@ async function loadIsolatedCharacterChat(characterId) {
         return [];
     }
     if (character.avatar && character.chat) {
+        const signal = globalThis.AbortSignal?.timeout?.(20000);
         try {
             const response = await fetch('/api/chats/get', {
-                method: 'POST',
+                method: 'POST', signal,
                 headers: ctx.getRequestHeaders(),
                 cache: 'no-cache',
                 body: JSON.stringify({
@@ -4427,6 +4486,7 @@ async function loadIsolatedCharacterChat(characterId) {
                 }
             }
         } catch (error) {
+            if (signal?.aborted) throw new Error('私聊读取超时，已停止请求');
             console.warn(`[AutoPulse] Could not read ${character.name}'s private chat; using isolated cache:`, error.message);
         }
     }
@@ -4439,7 +4499,9 @@ async function buildIsolatedJealousyMessages(characterId, jealousyInstruction, u
     if (!character) throw new Error('Jealousy character no longer exists');
     const assistantName = String(character.name || 'Character');
     const userName = String(ctx.name1 || 'User');
+    const key = getStableCharacterKey(character);
     const recent = await loadIsolatedCharacterChat(characterId);
+    assertJealousyIdentity(characterId, key);
     const messages = buildJealousyContext(characterId, recent).map(message => ({
         ...message,
         ...(message.role === 'assistant' ? { name: assistantName } : {}),
@@ -4462,14 +4524,15 @@ function expandJealousyMacros(text, character, ctx = SillyTavern.getContext()) {
 
 /**
  * Call the jealousy API for a character.
- * Uses per-character independent API if configured, otherwise falls back to ST's generateQuietPrompt.
+ * Uses per-character independent API if configured, otherwise falls back to ST's generateRaw.
  * @param {string} characterId Character index
  * @param {string} jealousyInstruction The jealousy prompt/instruction
  * @returns {Promise<string>} Generated text
  */
 async function callJealousyAPI(characterId, jealousyInstruction) {
     const configKey = resolveJealousyConfigKey(characterId);
-    const charConfig = configKey ? jealousyCharConfigs[configKey] : null;
+    const binding = getSettings().jealousyBindings?.[configKey];
+    const charConfig = binding || jealousyCharConfigs[configKey];
     const settings = getSettings();
     const useJailbreak = settings.jealousyJailbreakEnabled;
     const jailbreakText = settings.jealousyJailbreakPrompt?.trim() || JEALOUSY_JAILBREAK_PROMPT;
@@ -4480,8 +4543,26 @@ async function callJealousyAPI(characterId, jealousyInstruction) {
         jailbreakText,
     );
 
+    assertJealousyIdentity(characterId, configKey);
+    if (binding !== getSettings().jealousyBindings?.[configKey]
+        || (!binding && charConfig !== jealousyCharConfigs[configKey])) {
+        throw new Error('角色连接已变更，已停止请求');
+    }
+    if (binding?.profileId) {
+        return withGenerationTimeout(async signal => {
+            const service = SillyTavern.getContext().ConnectionManagerRequestService;
+            const result = await service.sendRequest(binding.profileId, isolatedMessages, binding.maxTokens,
+                { stream: false, extractData: true, includePreset: false, includeInstruct: false, signal });
+            if (typeof result?.content !== 'string') throw new Error();
+            return result.content;
+        });
+    }
+    if (binding && !binding.apiEndpoint) throw new Error('请重新绑定角色连接');
+    if (!binding && charConfig && (!charConfig.apiEndpoint || !charConfig.apiKey)) {
+        throw new Error('角色独立配置不完整，请重新设置');
+    }
     // If no independent API configured, fallback to ST's built-in generation
-    if (!charConfig || !charConfig.apiEndpoint || !charConfig.apiKey) {
+    if (!charConfig) {
         const ctx = SillyTavern.getContext();
         if (typeof ctx.generateRaw !== 'function') {
             throw new Error('安全嫉妒生成需要 SillyTavern generateRaw 或为该角色配置独立 API；已拒绝使用当前角色上下文冒充原角色。');
@@ -4496,44 +4577,51 @@ async function callJealousyAPI(characterId, jealousyInstruction) {
         });
     }
 
-    const contextMessages = isolatedMessages;
-
-    const endpointCandidates = getChatCompletionCandidates(charConfig.apiEndpoint);
-    let lastError = 'No API endpoint candidates';
-
-    for (const endpoint of endpointCandidates) {
-        console.log(`[AutoPulse] Calling independent API: ${endpoint} model=${charConfig.modelName}`);
-
-        const response = await fetch(endpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${charConfig.apiKey}`,
-            },
-            body: JSON.stringify({
-                model: charConfig.modelName || 'gpt-4o-mini',
-                messages: contextMessages,
-                max_tokens: charConfig.maxTokens || 150,
-                temperature: charConfig.temperature ?? 0.9,
-            }),
-        });
-
-        if (!response.ok) {
-            const errText = await response.text().catch(() => 'Unknown error');
-            lastError = `API ${response.status}: ${errText.substring(0, 200)}`;
-
-            if (response.status === 404 || response.status === 405) {
-                continue;
-            }
-
-            throw new Error(lastError);
-        }
-
+    const [url] = getChatCompletionCandidates(charConfig.apiEndpoint);
+    const body = {
+        model: charConfig.modelName || 'gpt-4o-mini',
+        messages: isolatedMessages,
+        max_tokens: charConfig.maxTokens || 150,
+        temperature: charConfig.temperature ?? 0.9,
+    };
+    return withGenerationTimeout(async signal => {
+        const response = binding
+            ? await SillyTavern.getContext().providerRequests.send({ url, body, signal })
+            : await fetch(url, {
+                method: 'POST', signal, redirect: 'error',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${charConfig.apiKey}` },
+                body: JSON.stringify(body),
+            });
+        if (!response.ok) throw new Error();
         const data = await response.json();
-        return data.choices?.[0]?.message?.content || '';
-    }
+        const content = data?.choices?.[0]?.message?.content;
+        if (typeof content !== 'string') throw new Error();
+        return content;
+    });
+}
 
-    throw new Error(lastError);
+function assertJealousyIdentity(id, key) {
+    if (!key || resolveJealousyConfigKey(id) !== key) throw new Error('角色已变更，已停止请求');
+}
+
+async function withGenerationTimeout(send) {
+    const controller = new AbortController();
+    let timer;
+    try {
+        const timeout = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                controller.abort();
+                reject(new Error());
+            }, 90000);
+        });
+        return await Promise.race([send(controller.signal), timeout]);
+    } catch {
+        throw new Error(controller.signal.aborted
+            ? '请求已超时，可能已计费，未重试'
+            : '独立请求失败，请检查连接、模型和授权，未重试');
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -4586,33 +4674,12 @@ function applyJealousyRegex(text) {
 async function loadJealousyCharConfigs() {
     jealousyConfigsLoadedSuccessfully = false;
     try {
-        const ctx = SillyTavern.getContext();
-        const res = await fetch(`${API_BASE}/jealousy-configs`, {
-            headers: ctx.getRequestHeaders(),
-        });
-        const data = await res.json();
-        if (res.ok && data.success) {
-            const migrated = migrateJealousyConfigMap(data.configs || {}, ctx);
-            jealousyCharConfigs = migrated.configs;
-            jealousyConfigsLoadedSuccessfully = true;
-            // Persist the one-time numeric → stable-key migration so a later
-            // character reorder cannot attach an API key to the wrong card.
-            for (const item of migrated.legacyMigrations) {
-                try {
-                    // Never overwrite an existing stable record with its
-                    // ambiguous numeric alias. In a conflict the stable record
-                    // is authoritative and the alias is deletion-only.
-                    if (item.promote) {
-                        await pluginRequest(`/jealousy-config/${encodeURIComponent(item.stableKey)}`, 'PUT', item.config);
-                    }
-                    await pluginRequest(`/jealousy-config/${encodeURIComponent(item.legacyKey)}`, 'DELETE');
-                } catch (migrationError) {
-                    console.warn(`[AutoPulse] Jealousy config migration for ${item.legacyKey} will retry next load:`, migrationError.message);
-                }
-            }
-            console.log(`[AutoPulse] Loaded ${Object.keys(jealousyCharConfigs).length} jealousy char config(s)`);
-        } else {
-            throw new Error(data?.error || `Config list request failed: ${res.status} ${res.statusText}`);
+        const data = await pluginRequest('/jealousy-configs');
+        const { configs, pendingIndexes } = migrateJealousyConfigMap(data.configs);
+        jealousyCharConfigs = configs;
+        jealousyConfigsLoadedSuccessfully = true;
+        if (pendingIndexes.length) {
+            toastr.warning('旧数字配置已保留，归属待确认。请按角色重新配置独立 API。', 'AutoPulse');
         }
     } catch (e) {
         console.warn('[AutoPulse] Could not load jealousy configs from server:', e.message);
@@ -4629,15 +4696,7 @@ async function saveJealousyCharConfig(characterIdOrKey, config) {
         const ctx = SillyTavern.getContext();
         const configKey = resolveJealousyConfigKey(characterIdOrKey, ctx);
         if (!configKey) return { success: false, error: 'Character no longer exists' };
-        const res = await fetch(`${API_BASE}/jealousy-config/${encodeURIComponent(configKey)}`, {
-            method: 'PUT',
-            headers: {
-                ...ctx.getRequestHeaders(),
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(config),
-        });
-        const data = await res.json();
+        const data = await pluginRequest(`/jealousy-config/${encodeURIComponent(configKey)}`, 'PUT', config);
         if (data.success) {
             jealousyCharConfigs[configKey] = config;
             console.log(`[AutoPulse] Saved jealousy config for ${configKey}`);
@@ -4657,11 +4716,7 @@ async function deleteJealousyCharConfig(characterIdOrKey) {
         const ctx = SillyTavern.getContext();
         const configKey = resolveJealousyConfigKey(characterIdOrKey, ctx);
         if (!configKey) return { success: false, error: 'Character no longer exists' };
-        const res = await fetch(`${API_BASE}/jealousy-config/${encodeURIComponent(configKey)}`, {
-            method: 'DELETE',
-            headers: ctx.getRequestHeaders(),
-        });
-        const data = await res.json();
+        const data = await pluginRequest(`/jealousy-config/${encodeURIComponent(configKey)}`, 'DELETE');
         if (data.success) {
             delete jealousyCharConfigs[configKey];
             console.log(`[AutoPulse] Deleted jealousy config for ${configKey}`);
@@ -4699,15 +4754,14 @@ async function generateJealousyMessage(characterId) {
         ctx,
     );
     const configKey = resolveJealousyConfigKey(characterId, ctx);
-    const hasIndependentAPI = configKey ? jealousyCharConfigs[configKey]?.apiEndpoint : false;
+    const hasIndependentAPI = settings.jealousyBindings?.[configKey] || jealousyCharConfigs[configKey]?.apiEndpoint;
 
     console.log(`[AutoPulse] Generating jealousy from ${character.name} (id: ${characterId}, independent API: ${!!hasIndependentAPI})`);
 
     isGenerating = true;
     try {
         const result = await callJealousyAPI(characterId, prompt);
-
-        console.log('[AutoPulse] Jealousy raw result:', result);
+        assertJealousyIdentity(characterId, configKey);
 
         if (!result || result.trim().length === 0) {
             console.warn('[AutoPulse] Jealousy message empty, skipping');
@@ -4740,9 +4794,6 @@ async function generateJealousyMessage(characterId) {
         if (settings.notifyDesktop) {
             sendDesktopNotification(character.name, messageText);
         }
-
-        console.log(`[AutoPulse] Jealousy message sent: "${messageText.substring(0, 80)}"`);
-
     } catch (e) {
         console.error('[AutoPulse] Failed to generate jealousy message:', e);
         toastr.error(`嫉妒消息生成失败: ${e.message}`, 'AutoPulse', { escapeHtml: true });
@@ -4917,7 +4968,7 @@ function updateJealousyCharPicker() {
         const characterKey = getStableCharacterKey(char);
         const isSelected = selectedChars.includes(characterKey);
         const avatarUrl = ctx.getThumbnailUrl('avatar', char.avatar) || '/favicon.ico';
-        const hasConfig = !!jealousyCharConfigs[characterKey]?.apiEndpoint;
+        const hasConfig = !!(settings.jealousyBindings?.[characterKey] || jealousyCharConfigs[characterKey]?.apiEndpoint);
         container.append(createJealousyCharacterChip(
             char,
             characterKey,
@@ -4929,12 +4980,67 @@ function updateJealousyCharPicker() {
     });
 }
 
+function bindJealousyRoute(key, route, { apiEndpoint, modelName, maxTokens, temperature }) {
+    const ctx = SillyTavern.getContext();
+    if (!isStableCharacterKey(key)) throw new Error();
+    let binding;
+    if (route === 'host') {
+        const url = new URL(apiEndpoint);
+        if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+            || !ctx.providerRequests.hasKey(apiEndpoint)) throw new Error();
+        binding = { apiEndpoint, modelName, maxTokens, temperature };
+    } else {
+        const profileId = route.slice('profile:'.length);
+        if (!route.startsWith('profile:') || !profileId
+            || !ctx.ConnectionManagerRequestService.getSupportedProfiles().some(p => p.id === profileId)) throw new Error();
+        binding = { profileId, maxTokens };
+    }
+    getSettings().jealousyBindings[key] = binding;
+    saveSettings();
+}
+
+function updateBindingFields() {
+    const route = $('#autopulse_route').val();
+    const legacy = route === 'legacy';
+    $('#autopulse_modal_api_key').closest('.autopulse-row').toggle(legacy);
+    $('#autopulse_modal_delete, #autopulse_modal_fetch_models, #autopulse_modal_model_hint, #autopulse_modal_model_select').toggle(legacy);
+    $('#autopulse_modal_api_endpoint, #autopulse_modal_model_name, #autopulse_modal_temperature')
+        .closest('.autopulse-row').toggle(legacy || route === 'host');
+    const holder = $('#autopulse_host_key').empty();
+    if (route === 'host') {
+        try {
+            const url = new URL($('#autopulse_modal_api_endpoint').val());
+            if (url.protocol !== 'https:') throw new Error();
+            holder.append(SillyTavern.getContext().providerRequests.createKeyButton(url.href, { label: url.host + ' 密钥' }));
+        } catch {
+            holder.text('请先填写 HTTPS 地址');
+        }
+    }
+}
+
 /**
  * Open the API config modal for a specific character.
  */
 function openJealousyApiModal(characterKey, charName) {
     const modal = $('#autopulse_jealousy_api_modal');
-    const config = jealousyCharConfigs[String(characterKey)] || {};
+    const ctx = SillyTavern.getContext();
+    const binding = getSettings().jealousyBindings?.[characterKey];
+    const config = binding || jealousyCharConfigs[String(characterKey)] || {};
+    const route = $('#autopulse_route').empty();
+    const defaultRoute = useFallbackMode && !config.apiEndpoint && ctx.providerRequests?.apiVersion === 1
+        ? 'host' : 'legacy';
+    const selected = binding ? (binding.profileId ? 'profile:' + binding.profileId : 'host') : defaultRoute;
+    const routes = new Map([['legacy', '旧版独立 API（需后端，明文保存）']]);
+    if (ctx.providerRequests?.apiVersion === 1) routes.set('host', '酒馆托管密钥（同一主机共用当前密钥）');
+    try {
+        for (const profile of ctx.ConnectionManagerRequestService?.getSupportedProfiles() || []) {
+            routes.set('profile:' + profile.id, '连接配置 · ' + profile.name);
+        }
+    } catch { /* Connection Manager disabled */ }
+    if (!routes.has(selected)) routes.set(selected, '原连接不可用，请重新选择');
+    for (const [id, label] of routes) route.append(new Option(label, id));
+    route.val(selected);
+    $('#autopulse_unbind').toggle(!!binding);
 
     // Move modal to body on first open to escape settings panel overflow
     if (!modal.data('moved-to-body')) {
@@ -4952,6 +5058,7 @@ function openJealousyApiModal(characterKey, charName) {
     $('#autopulse_modal_max_tokens').val(config.maxTokens || 150);
     $('#autopulse_modal_temperature').val(config.temperature ?? 0.9);
 
+    updateBindingFields();
     modal.css('display', 'flex');
     console.log('[AutoPulse] Opened API config modal for character', characterKey, charName);
 }
@@ -5105,6 +5212,10 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     targetIsCurrent,
     getSettings,
     pluginRequest,
+    checkServerConnection,
+    bindJealousyRoute,
+    saveJealousyCharConfig,
+    generateJealousyMessage,
     registerContextEvent,
     getCharacterTimerConfig,
     updateCharacterTimerConfig,
@@ -5223,6 +5334,7 @@ globalThis.__AutoPulseTestExports = Object.freeze({
     },
     __getState() {
         return {
+            isGenerating,
             characterScopeRevision,
             syncQueueSize: timerSyncQueues.size,
             knownServerTimerIds: [...knownServerTimerIds],

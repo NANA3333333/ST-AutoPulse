@@ -335,11 +335,15 @@
                     </div>
                     <div class="autopulse-modal-body">
                         <input type="hidden" id="autopulse_modal_char_id" />
+                        <label for="autopulse_route">角色连接（选酒馆连接无需安装后端）</label>
+                        <select id="autopulse_route" class="text_pole"></select>
+                        <div id="autopulse_host_key"></div>
+                        <button type="button" id="autopulse_unbind" class="menu_button">解除绑定，恢复旧配置或主 API</button>
                         <p class="autopulse-hint">
                             隐私提示：嫉妒请求会把该角色的名称、描述、性格、场景、你选择深度内的最近私聊和嫉妒提示词发送给此 Endpoint。只使用你信任的服务商；远程地址请使用 HTTPS（本机 localhost 除外）。
                         </p>
                         <p class="autopulse-hint">
-                            Endpoint、模型参数和 API Key 会保存为 Server Plugin 目录中的本地明文 JSON，并非加密保险库；请限制插件目录及备份的读取权限。点击“测试嫉妒弹窗”会真实调用一次模型并可能计费。
+                            仅旧版独立 API 的 Endpoint、模型参数和 API Key 会保存为 Server Plugin 目录中的本地明文 JSON，并非加密保险库；请限制插件目录及备份的读取权限。点击“测试嫉妒弹窗”会真实调用一次模型并可能计费。
                         </p>
                         <div class="autopulse-row">
                             <label>API Endpoint</label>
@@ -380,7 +384,7 @@
                     <div class="autopulse-modal-footer">
                         <div id="autopulse_modal_delete" class="menu_button menu_button_icon" style="color:#f44336;">
                             <span class="fa-solid fa-trash"></span>
-                            <span>删除配置 / Delete</span>
+                            <span>删除后端配置</span>
                         </div>
                         <div id="autopulse_modal_save" class="menu_button menu_button_icon">
                             <span class="fa-solid fa-floppy-disk"></span>

@@ -526,7 +526,7 @@ test('same timer writes serialize and 10→20→30 coalesces to latest', async (
     const harness = makeHarness(undefined, async (_url, options) => {
         calls.push(JSON.parse(options.body));
         if (calls.length === 1) return first.promise;
-        return response({ timer: { enabled: true, nextTriggerAt: Date.now() + 1000 } });
+        return response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 1000 } });
     });
     const id = 'character:test:test';
     const p1 = harness.api.enqueueTimerSync(id, { id, intervalMinutes: 10 }, { scopeRevision: 0, characterKey: 'x', config: { enabled: true, intervalMinutes: 10 } });
@@ -534,7 +534,7 @@ test('same timer writes serialize and 10→20→30 coalesces to latest', async (
     const p3 = harness.api.enqueueTimerSync(id, { id, intervalMinutes: 30 }, { scopeRevision: 0, characterKey: 'x', config: { enabled: true, intervalMinutes: 30 } });
     await Promise.resolve();
     assert.equal(calls.length, 1);
-    first.resolve(response({ timer: { enabled: true, nextTriggerAt: Date.now() + 1000 } }));
+    first.resolve(response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 1000 } }));
     await Promise.all([p1, p2, p3]);
     assert.deepEqual(calls.map(call => call.intervalMinutes), [10, 30]);
     assert.equal(harness.api.__getState().syncQueueSize, 0);
@@ -548,8 +548,8 @@ test('different character timer IDs may sync concurrently', async () => {
     const p2 = api.enqueueTimerSync('character:b:b', { id: 'character:b:b' }, {});
     await Promise.resolve();
     assert.equal(calls, 2);
-    gates[0].resolve(response({}));
-    gates[1].resolve(response({}));
+    gates[0].resolve(response({ success: true, timer: {} }));
+    gates[1].resolve(response({ success: true, timer: {} }));
     await Promise.all([p1, p2]);
 });
 
@@ -559,7 +559,7 @@ test('failed migration retries with newest queued state and preserves intent', a
     const { api } = makeHarness(undefined, async (_url, options) => {
         calls.push(JSON.parse(options.body));
         if (calls.length === 1) return first.promise;
-        return response({ timer: { enabled: true } });
+        return response({ success: true, timer: { enabled: true } });
     });
     const id = 'character:a:a';
     const p1 = api.enqueueTimerSync(id, {
@@ -582,7 +582,7 @@ test('in-flight response cannot repaint countdown after rapid role switch', asyn
     const config = harness.api.updateCharacterTimerConfig({ enabled: true, intervalMinutes: 10 }, alice);
     const sync = harness.api.syncTimerToServer({ descriptor: alice, config, force: true });
     harness.setContext(makeContext({ characterId: 1, chatId: 'bob-chat', settings: harness.api.getSettings() }));
-    gate.resolve(response({ timer: { enabled: true, nextTriggerAt: Date.now() + 999999 } }));
+    gate.resolve(response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 999999 } }));
     await sync;
     assert.equal(harness.api.__getState().nextTriggerTime, null);
 });
@@ -591,7 +591,7 @@ test('local OFF overrides stale server ON during reconcile', async () => {
     const writes = [];
     const harness = makeHarness(undefined, async (url, options) => {
         if (url.endsWith('/timers')) writes.push(JSON.parse(options.body));
-        return response({ timer: { enabled: false } });
+        return response({ success: true, timer: { enabled: false } });
     });
     const descriptor = harness.api.getCharacterDescriptor();
     const status = {
@@ -628,7 +628,7 @@ test('reset response is ignored after switching to another role', async () => {
     const harness = makeHarness(undefined, async () => gate.promise);
     const reset = harness.api.resetServerTimer();
     harness.setContext(makeContext({ characterId: 1, chatId: 'bob-chat', settings: harness.api.getSettings() }));
-    gate.resolve(response({ timer: { enabled: true, nextTriggerAt: Date.now() + 500000 } }));
+    gate.resolve(response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 500000 } }));
     await reset;
     assert.equal(harness.api.__getState().nextTriggerTime, null);
 });
@@ -2396,6 +2396,7 @@ test('a pending failure invalidates a ready gate even when connection UI is alre
         return 'must remain blocked';
     };
     const harness = makeHarness(initial, async (url) => {
+        if (url.endsWith('/status')) return response({ apiVersion: 3, capabilities: ['character_timers_v1'] });
         if (url.endsWith('/queue')) {
             queueReads++;
             return response(backlogExists ? [event] : []);
@@ -3160,7 +3161,7 @@ test('delayed jealousy revalidates enabled state before generation', async () =>
 });
 
 test('jealousy whitelist remains attached to Alice after character reordering', () => {
-    const settings = { jealousyCharacters: ['0'] };
+    const settings = { jealousyCharacters: ['avatar:Alice.png', '0'] };
     const firstContext = makeContext({ characterId: 0, settings });
     const harness = makeHarness(firstContext);
     const aliceKey = harness.api.migrateJealousyCharacterSelection(harness.api.getSettings(), firstContext)[0];
@@ -3174,34 +3175,39 @@ test('jealousy whitelist remains attached to Alice after character reordering', 
     assert.equal(harness.api.isJealousyCharacterSelected('1'), true);
     assert.equal(harness.api.isJealousyCharacterSelected('0'), false);
     assert.equal(harness.api.getSettings().jealousyCharacters[0], aliceKey);
+    assert.deepEqual(Array.from(settings.pendingJealousyIndexes), ['0']);
 });
 
-test('numeric jealousy API config migrates to stable key and survives reorder', () => {
-    const firstContext = makeContext();
-    const harness = makeHarness(firstContext);
-    const aliceKey = harness.api.getStableCharacterKey(firstContext.characters[0]);
-    const migrated = harness.api.migrateJealousyConfigMap({
-        0: { apiEndpoint: 'https://alice.example/v1', apiKey: 'secret-a' },
-    }, firstContext);
-    assert.equal(migrated.configs[aliceKey].apiEndpoint, 'https://alice.example/v1');
-    const reordered = makeContext({
-        characterId: 1,
-        characters: [firstContext.characters[1], firstContext.characters[0]],
-    });
-    assert.equal(harness.api.resolveJealousyConfigKey('1', reordered), aliceKey);
-    assert.equal(migrated.configs[harness.api.resolveJealousyConfigKey('0', reordered)], undefined);
-});
-
-test('stable jealousy config wins conflict and numeric alias becomes deletion-only', () => {
+test('reorder before first upgrade never promotes or deletes a numeric API key', async () => {
     const ctx = makeContext();
-    const harness = makeHarness(ctx);
-    const aliceKey = harness.api.getStableCharacterKey(ctx.characters[0]);
-    const migrated = harness.api.migrateJealousyConfigMap({
-        [aliceKey]: { apiEndpoint: 'https://stable.example/v1', apiKey: 'stable' },
-        0: { apiEndpoint: 'https://legacy.example/v1', apiKey: 'legacy' },
-    }, ctx);
-    assert.equal(migrated.configs[aliceKey].apiEndpoint, 'https://stable.example/v1');
-    assert.equal(migrated.legacyMigrations[0].promote, false);
+    ctx.characters.reverse();
+    const calls = [];
+    const configs = { 0: { apiKey: 'fixture' }, 'avatar:Alice.png': { apiKey: 'stable' } };
+    const { api } = makeHarness(ctx, async (url, options) => {
+        calls.push(options.method);
+        return response({ success: true, configs });
+    });
+    await api.loadJealousyCharConfigs();
+    assert.deepEqual(calls, ['GET']);
+    assert.deepEqual(Array.from(api.migrateJealousyConfigMap(configs).pendingIndexes), ['0']);
+    assert.equal(api.__getJealousyState().configs['avatar:Bob.png'], undefined);
+    assert.equal(api.__getJealousyState().configs['avatar:Alice.png'].apiKey, 'stable');
+});
+
+test('reorder while private chat is loading cancels independent generation', async () => {
+    const ctx = makeContext();
+    const gate = deferred();
+    const calls = [];
+    const { api } = makeHarness(ctx, async url => {
+        calls.push(url);
+        return gate.promise;
+    });
+    api.__setJealousyState({ configs: { 'avatar:Alice.png': { apiEndpoint: 'https://a.invalid', apiKey: 'fixture' } } });
+    const request = api.callJealousyAPI('0', 'test');
+    ctx.characters.reverse();
+    gate.resolve(response([{ mes: 'Alice private' }]));
+    await assert.rejects(request, /角色已变更/);
+    assert.deepEqual(calls, ['/api/chats/get']);
 });
 
 test('failed jealousy config list load preserves cache and marks it unknown', async () => {
@@ -3490,7 +3496,7 @@ test('private scheduled task carries stable character key', async () => {
         makeContext(),
         async (url, options) => {
             if (url.endsWith('/tasks')) writes.push(JSON.parse(options.body));
-            return response({ success: true });
+            return response({ success: true, taskId: writes[0].id, task: writes[0] });
         },
         {
             '#autopulse_task_name': 'Morning ping',
@@ -3512,7 +3518,7 @@ test('new task IDs are server-safe and legacy dangerous IDs use an encoded delet
     const calls = [];
     const harness = makeHarness(makeContext(), async (url, options) => {
         calls.push({ url, method: options?.method || 'GET' });
-        return response((options?.method || 'GET') === 'DELETE' ? { success: true } : {});
+        return response((options?.method || 'GET') === 'DELETE' ? { success: true, removed: true } : {});
     });
     const malicious = 'legacy/../x?y=1#z\n\"><img src=x onerror=alert(1)>';
     const item = harness.api.createTaskListItem(malicious, {
@@ -3680,7 +3686,7 @@ test('user message syncs pressure state then resets the same character timer', a
     const calls = [];
     const harness = makeHarness(undefined, async (url, options) => {
         calls.push({ url, body: options?.body ? JSON.parse(options.body) : null });
-        return response({ timer: { enabled: true, nextTriggerAt: Date.now() + 60000 } });
+        return response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 60000 } });
     });
     const descriptor = harness.api.getCharacterDescriptor();
     const config = harness.api.updateCharacterTimerConfig({ enabled: true, intervalMinutes: 18 }, descriptor);
@@ -3708,7 +3714,7 @@ test('user-message reset is skipped if role changes while sync is in flight', as
         chatId: 'bob-chat',
         settings: harness.api.getSettings(),
     }));
-    syncGate.resolve(response({ timer: { enabled: true, nextTriggerAt: Date.now() + 60000 } }));
+    syncGate.resolve(response({ success: true, timer: { enabled: true, nextTriggerAt: Date.now() + 60000 } }));
     assert.equal(await refresh, false);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].body.characterKey, alice.characterKey);
@@ -3726,6 +3732,7 @@ test('trigger countdown uses authoritative server nextTriggerAt', async () => {
         }
         if (url.endsWith('/status')) {
             return response({
+                apiVersion: 3, capabilities: ['character_timers_v1'],
                 timers: {
                     [descriptor.timerId]: {
                         enabled: true,
@@ -3993,4 +4000,164 @@ test('production mode exposes no AutoPulse test hooks', () => {
     const harness = makeHarness(makeContext(), async () => response({}), {}, false);
     assert.equal(harness.api, undefined);
     assert.equal(harness.sandbox.__AutoPulseTestExports, undefined);
+});
+
+const htmlResponse = () => ({ ...response(null), json: async () => { throw new SyntaxError('<!DOCTYPE fixture'); } });
+const backlog = { id: 'test', timestamp: 1, type: 'timer_trigger', data: { characterKey: 'avatar:Alice.png' } };
+
+test('HTML, malformed JSON and invalid queue shapes never authorize pending on reconnect', async () => {
+    for (const invalid of [htmlResponse(), response(null), response({}), response([null]), response([{}]),
+        { ...response([]), json: async () => JSON.parse('[') }, response([], { ok: false, status: 403 })]) {
+        let reads = 0;
+        let paid = 0;
+        const ctx = makeContext();
+        ctx.generateQuietPrompt = () => paid++;
+        const urls = [];
+        const { api } = makeHarness(ctx, async url => {
+            urls.push(url);
+            if (url.endsWith('/queue')) return reads++ ? response([backlog]) : invalid;
+            return response({ events: [backlog] });
+        });
+        await api.pollForEvents();
+        assert.equal(api.__getState().offlineQueueReviewState, 'unchecked');
+        await api.pollForEvents();
+        assert.equal(api.__getState().offlineQueueReviewState, 'review');
+        assert.equal(urls.every(url => url.endsWith('/queue')), true);
+        assert.equal(paid, 0);
+    }
+});
+
+test('runtime status failure blocks even a previously reviewed queue until compatibility returns', async () => {
+    let status = response({ apiVersion: 3, capabilities: ['character_timers_v1'] });
+    let pending = 0;
+    const { api } = makeHarness(undefined, async url => {
+        if (url.endsWith('/status')) return status;
+        if (url.endsWith('/queue')) return response([]);
+        pending++;
+        return response({ events: [] });
+    });
+    assert.equal(await api.checkServerConnection(), true);
+    await api.pollForEvents();
+    for (status of [htmlResponse(), response({ apiVersion: 2, capabilities: [] }), response({ apiVersion: 3 })]) {
+        assert.equal(await api.checkServerConnection(), false);
+        await api.pollForEvents();
+        assert.equal(pending, 1);
+    }
+});
+
+test('invalid pending, ACK and clear responses cannot count as success', async () => {
+    for (const [path, method, payload] of [
+        ['/pending', 'GET', { events: [backlog, backlog] }],
+        ['/pending', 'GET', { events: {} }],
+        ['/queue/ack', 'POST', { success: true }],
+        ['/queue', 'DELETE', { success: true, removed: 1, queueSize: 1 }],
+    ]) {
+        const { api } = makeHarness(undefined, async () => response(payload));
+        await assert.rejects(api.pluginRequest(path, method), /响应无效/);
+    }
+});
+
+test('config PUT reports safe errors and never caches failed saves', async () => {
+    for (const [result, expected] of [
+        [htmlResponse(), /安装/], [response({ success: 'true', error: 'fixture' }), /版本/],
+        [response({ success: true }, { ok: false, status: 403 }), /403/],
+        [response({ error: 'fixture' }, { ok: false, status: 500 }), /500/],
+    ]) {
+        const { api } = makeHarness(undefined, async () => result);
+        const saved = await api.saveJealousyCharConfig('0', { apiKey: 'fixture' });
+        assert.equal(saved.success, false);
+        assert.match(saved.error, expected);
+        assert.doesNotMatch(saved.error, /fixture|DOCTYPE/);
+        assert.equal(Object.keys(api.__getJealousyState().configs).length, 0);
+    }
+});
+
+test('responses rejected before POST and timed out generation releases lock without retry', async () => {
+    let signal, expire;
+    const calls = [];
+    const { api, sandbox } = makeHarness(undefined, async (url, options) => {
+        calls.push(url);
+        signal = options.signal;
+        return new Promise(() => {});
+    });
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = callback => { expire = callback; };
+    api.getSettings().jealousyContextDepth = 0;
+    const config = { apiEndpoint: 'https://a.invalid/v1/responses', apiKey: 'fixture' };
+    api.__setJealousyState({ configs: { 'avatar:Alice.png': config } });
+    await assert.rejects(api.callJealousyAPI('0', 'request'), /responses/);
+    config.apiEndpoint = 'https://a.invalid/v1';
+    const generation = api.generateJealousyMessage('0');
+    await waitFor(() => signal);
+    expire();
+    await generation;
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(calls, ['https://a.invalid/v1/chat/completions']);
+    assert.equal(api.__getState().isGenerating, false);
+});
+
+test('native routes bind only non-secret fields and never switch profile or fall back on failure', async () => {
+    const ctx = makeContext();
+    let fallback = 0;
+    ctx.generateRaw = () => fallback++;
+    const calls = [];
+    ctx.ConnectionManagerRequestService = {
+        getSupportedProfiles: () => [{ id: 'one' }, { id: 'two' }],
+        sendRequest: async id => { calls.push(id); return { content: 'profile' }; },
+    };
+    ctx.providerRequests = {
+        hasKey: () => true,
+        send: async req => { calls.push(req.url); return response({ choices: [{ message: { content: 'host' } }] }); },
+    };
+    const { api, sandbox } = makeHarness(ctx);
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = () => 7;
+    const settings = api.getSettings();
+    settings.jealousyContextDepth = 0;
+    const config = { apiKey: 'fixture', apiEndpoint: 'https://a.invalid/v1/chat/completions', maxTokens: 120 };
+    api.bindJealousyRoute('avatar:Alice.png', 'profile:one', config);
+    api.bindJealousyRoute('avatar:Bob.png', 'profile:two', config);
+    assert.equal(await api.callJealousyAPI('0', 'request'), 'profile');
+    assert.equal(await api.callJealousyAPI('1', 'request'), 'profile');
+    ctx.ConnectionManagerRequestService = null;
+    await assert.rejects(api.callJealousyAPI('1', 'request'));
+    api.bindJealousyRoute('avatar:Alice.png', 'host', config);
+    assert.equal(await api.callJealousyAPI('0', 'request'), 'host');
+    assert.equal(fallback, 0);
+    assert.deepEqual(calls, ['one', 'two', config.apiEndpoint]);
+    assert.doesNotMatch(JSON.stringify(settings), /fixture/);
+});
+
+test('an HTML content type cannot masquerade as an empty JSON queue', async () => {
+    const { api } = makeHarness(undefined, async () => ({
+        ...response([]), headers: { get: () => 'text/html; charset=utf-8' },
+    }));
+    assert.equal(await api.processOfflineQueue(), false);
+    assert.equal(api.__getState().offlineQueueReviewState, 'unchecked');
+});
+
+test('legacy 404 makes exactly one POST and never echoes provider errors', async () => {
+    const calls = [];
+    const { api, sandbox } = makeHarness(undefined, async (url, options) => {
+        calls.push([url, options.method]);
+        return response({ error: 'sensitive provider details' }, { ok: false, status: 404 });
+    });
+    sandbox.AbortController = AbortController;
+    sandbox.setTimeout = () => 7;
+    api.getSettings().jealousyContextDepth = 0;
+    api.__setJealousyState({ configs: { 'avatar:Alice.png': { apiEndpoint: 'https://a.invalid', apiKey: 'fixture' } } });
+    await assert.rejects(api.callJealousyAPI('0', 'test'), error =>
+        /未重试/.test(error.message) && !/sensitive|fixture/.test(error.message));
+    assert.deepEqual(calls, [['https://a.invalid/v1/chat/completions', 'POST']]);
+});
+
+test('host route refuses credentials in URLs and missing native keys', () => {
+    const { api, context } = makeHarness();
+    context.providerRequests = { hasKey: () => true };
+    for (const apiEndpoint of ['http://a.invalid', 'https://user:fixture@a.invalid', 'https://a.invalid/?key=fixture']) {
+        assert.throws(() => api.bindJealousyRoute('avatar:Alice.png', 'host', { apiEndpoint }));
+    }
+    context.providerRequests.hasKey = () => false;
+    assert.throws(() => api.bindJealousyRoute('avatar:Alice.png', 'host', { apiEndpoint: 'https://a.invalid' }));
+    assert.equal(Object.keys(api.getSettings().jealousyBindings).length, 0);
 });

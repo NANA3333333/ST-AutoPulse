@@ -416,11 +416,13 @@ test('18. JSON persistence leaves no temporary file after an atomic commit', asy
     assert.deepEqual(fs.readdirSync(directory).filter(name => name.includes('.tmp-')), []);
 });
 
-test('19. malformed queue is quarantined and safely recovered', async t => {
-    const { directory, paths } = await setup(t);
-    fs.writeFileSync(paths.queueFile, '{bad json', 'utf8');
-    assert.deepEqual(api.loadQueue(), []);
-    assert.ok(fs.readdirSync(directory).some(name => name.startsWith('queue.json.corrupt-')));
+test('19. malformed queues fail closed and preserve the original bytes', async t => {
+    const { paths } = await setup(t);
+    for (const source of ['{bad json', '{}', '[null]']) {
+        fs.writeFileSync(paths.queueFile, source);
+        assert.throws(() => api.loadQueue(), error => error.code === 'AUTOPULSE_STORAGE_ERROR');
+        assert.equal(fs.readFileSync(paths.queueFile, 'utf8'), source);
+    }
 });
 
 test('20. a data read I/O failure is surfaced and never overwritten', async t => {

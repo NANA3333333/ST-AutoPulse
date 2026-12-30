@@ -171,8 +171,12 @@ function saveData(data) {
 }
 
 function loadQueue() {
-    const queue = readJsonFile(queueFile, [], { recoverMalformed: true });
-    return Array.isArray(queue) ? queue.filter(isPlainObject) : [];
+    // Never turn storage corruption into permission to consume pending events.
+    const queue = readJsonFile(queueFile, []);
+    if (!Array.isArray(queue) || !queue.every(isPlainObject)) {
+        throw createStorageError('Invalid queue.json structure');
+    }
+    return queue;
 }
 
 function saveQueue(queue) {

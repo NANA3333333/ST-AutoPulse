@@ -192,8 +192,9 @@ function normalizeJealousyCharacterKeys(settings, ctx) {
             normalized.push(stringValue);
             continue;
         }
-        const ref = getCharacterRef(ctx, stringValue);
-        if (ref) normalized.push(ref.key);
+        if (/^\d+$/.test(stringValue)) {
+            settings.pendingJealousyIndexes = [...new Set([...(settings.pendingJealousyIndexes || []), stringValue])];
+        }
     }
 
     settings.jealousyCharacters = [...new Set(normalized)];
@@ -654,17 +655,16 @@ async function generateJealousyMessage(characterTarget) {
 
     isGenerating = true;
     try {
-        const result = await ctx.generateQuietPrompt({
-            quietPrompt: prompt,
-            quietImage: null,
-            skipWIAN: false,
+        // forceChId applies to groups only. Never borrow the active private chat.
+        if (typeof ctx.generateRaw !== 'function') throw new Error('安全嫉妒生成需要 generateRaw');
+        const persona = [character.name, character.description, character.personality, character.scenario]
+            .filter(Boolean).join('\n');
+        const result = await ctx.generateRaw({
+            prompt: [{ role: 'system', content: persona }, { role: 'user', content: prompt }],
             responseLength: 150,
-            removeReasoning: true,
-            trimToSentence: true,
-            forceChId: ref.id,
+            trimNames: false,
         });
-
-        console.log('[AutoPulse Lite] Jealousy raw result:', result);
+        if (getCharacterRef(SillyTavern.getContext(), ref.id)?.key !== ref.key) return false;
 
         if (!result || result.trim().length === 0) {
             console.warn('[AutoPulse Lite] Jealousy message empty, skipping');

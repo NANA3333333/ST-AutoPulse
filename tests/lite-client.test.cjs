@@ -240,10 +240,11 @@ test('profile fingerprint fallback survives reordering when avatar is absent', (
     assert.match(keyAtZero, /^profile:/);
 });
 
-test('legacy jealousy array indexes migrate to stable keys', () => {
+test('legacy jealousy indexes await confirmation', () => {
     const settings = { jealousyCharacters: ['0', '1'] };
     const keys = lite.normalizeJealousyCharacterKeys(settings, currentContext);
-    assert.deepEqual(keys, ['avatar:alice.png', 'avatar:bob.png']);
+    assert.deepEqual(keys, []);
+    assert.deepEqual(settings.pendingJealousyIndexes, ['0', '1']);
 });
 
 test('zero jealousy chance never schedules, including Math.random() = 0', () => {
@@ -490,4 +491,18 @@ test('Lite renderers contain no dynamic HTML attribute interpolation', () => {
     assert.doesNotMatch(SOURCE, /src="\$\{avatarUrl/);
     assert.doesNotMatch(SOURCE, /title="\$\{/);
     assert.doesNotMatch(SOURCE, /data-key="\$\{/);
+});
+
+test('Lite uses only the original card for jealousy and stops on a mid-request reorder', async () => {
+    let prompt;
+    currentContext.generateQuietPrompt = () => assert.fail('must not use active chat');
+    currentContext.chat = [{ mes: 'private-other' }];
+    currentContext.generateRaw = async options => {
+        prompt = options.prompt;
+        currentContext.characters.reverse();
+        return 'synthetic';
+    };
+    assert.equal(await lite.generateJealousyMessage('0'), false);
+    assert.match(JSON.stringify(prompt), /Alice/i);
+    assert.doesNotMatch(JSON.stringify(prompt), /private-other/);
 });

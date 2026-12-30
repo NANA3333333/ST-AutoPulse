@@ -1,5 +1,9 @@
 # ST-AutoPulse 2.3.0
 
+**Unreleased maintenance patch.** On SillyTavern 1.20.2 the web extension can use the main connection, a saved Connection Profile per character, or a host key managed by SillyTavern. Use separate complete profiles with explicit secret references for different keys on one host. In the jealousy gear menu, select a profile or choose host mode, enter an HTTPS endpoint, manage its key in SillyTavern and enter the model name. No key exposure setting is required. Unbinding restores the previous backend configuration or main API. Numeric records are retained for manual review. Direct endpoints use Chat Completions only. A 90-second timeout does not guarantee cancellation of billing.
+
+Background timers and durable queues still require the server plugin. On a trusted single-user instance, stop SillyTavern and run `sh install.sh /path/to/SillyTavern` or `.\install.ps1 -Root 'D:\SillyTavern'` from the reviewed checkout (from the extension directory if already installed). Inspect all server plugins before typing YES. The installer backs up config.yaml before enabling plugins. Restart the server and refresh the page. See the [mobile guide in Chinese](docs/MOBILE_CN.md).
+
 [中文](README.md) · [Chinese step-by-step guide](docs/QUICKSTART_CN.md) · [Archived 2.2.0 audit](docs/AUDIT_REPORT_CN.md)
 
 ST-AutoPulse lets SillyTavern characters proactively contact you in private chats. Version 2.2.0 introduced **an independent enabled state, interval, and prompt for each character**. Version 2.2.1 fixed first-run navigation into the real extension settings. Version 2.2.2 added paid-call review gates and jealousy cards that remain until closed. Version 2.3.0 now presents queued work as **offline pending triggers** and can merge ordinary timer triggers into one natural return message with one model call.
@@ -47,7 +51,7 @@ The eight-step spotlight tour follows the same route. With closed drawers, steps
 
 ## API keys
 
-Ordinary proactive messages reuse SillyTavern’s configured main model connection; you do not need to enter the main-chat API key again in AutoPulse. Only if you explicitly configure a per-character **independent jealousy API** will the Server Plugin save that configuration, including its API key, under `SillyTavern/plugins/autopulse/jealousy-configs/`. These are local plaintext JSON files, not an encrypted secret vault.
+Ordinary proactive messages reuse SillyTavern’s configured main model connection; you do not need to enter the main-chat API key again in AutoPulse. Only if you explicitly save a **legacy independent jealousy API** will the Server Plugin save that configuration, including its API key, under `SillyTavern/plugins/autopulse/jealousy-configs/`. These are local plaintext JSON files, not an encrypted secret vault.
 
 The independent API provider receives that character’s name, description, personality, scenario, the recent private-chat messages selected by the context-depth setting, and the jealousy instruction. Setting context depth to `0` sends no private-chat messages, although the character definition and current jealousy instruction are still sent. Use only an endpoint you trust; use HTTPS for remote providers (`localhost` is the local-development exception). Restrict read access to the plugin directory and its backups. Never upload it, API keys, configuration screenshots, generated message bodies, or logs to a README, issue, or chat; rotate any exposed key immediately with its provider. “Test Jealousy” makes a real independent-API or SillyTavern main-model call and may be billed; it is not a zero-token UI preview.
 

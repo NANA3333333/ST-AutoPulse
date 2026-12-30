@@ -1,5 +1,7 @@
 # ST-AutoPulse Lite 2.0.2
 
+This patch retains numeric selections for review. Reselect characters manually. Jealousy requires `generateRaw` and sends only the original card persona and instruction. Lite has no independent API or server queue.
+
 [中文](README.md) · English
 
 The frontend-only edition requires no Server Plugin. It works well where server plugins cannot be installed, but its timer stops when the browser tab is closed, suspended, or frozen.
